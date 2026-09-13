@@ -1,7 +1,13 @@
 using System.Text;
 using System.Security.Cryptography;
+using System.Security.Claims;
+using System.IdentityModel.Tokens.Jwt;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 namespace Backend;
 // ================ TYPE DEFINITIONS ================
 
@@ -34,6 +40,18 @@ record PreRegisterVisitorRequest(Guid SchoolId, string FullName, string Phone, s
 record WalkInCheckInRequest(Guid SchoolId, string FullName, string ContactPhoneNumber, string VehicleLicensePlate, string PurposeOfVisit);
 record QrCheckInRequest(string QrToken);
 record BadgeCheckoutRequest(string BadgeCode);
+
+// ================ IDENTITY SETUP ================
+
+class ApplicationUser : IdentityUser<Guid>
+{
+    public Guid SchoolId { get; set; }
+    public UserRole Role { get; set; }
+    public string FullName { get; set; } = string.Empty;
+    public string PhoneNumberField { get; set; } = string.Empty;
+    public bool Active { get; set; }
+    public string? MfaCode { get; set; }
+}
 
 class MfaSession
 {
@@ -73,10 +91,9 @@ class EmailMfaService : IMfaService
     }
 }
 
-sealed class VamsDbContext(DbContextOptions<VamsDbContext> options) : DbContext(options)
+sealed class VamsDbContext(DbContextOptions<VamsDbContext> options) : IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid>(options)
 {
     public DbSet<SchoolEntity> Schools => Set<SchoolEntity>();
-    public DbSet<UserEntity> Users => Set<UserEntity>();
     public DbSet<VisitorEntity> Visitors => Set<VisitorEntity>();
     public DbSet<VisitEntity> Visits => Set<VisitEntity>();
     public DbSet<ActivityLogEntity> ActivityLogs => Set<ActivityLogEntity>();
@@ -84,12 +101,13 @@ sealed class VamsDbContext(DbContextOptions<VamsDbContext> options) : DbContext(
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.Entity<UserEntity>().Property(x => x.Role).HasConversion<string>();
+        base.OnModelCreating(modelBuilder);
+        
+        modelBuilder.Entity<ApplicationUser>().Property(x => x.Role).HasConversion<string>();
         modelBuilder.Entity<VisitEntity>().Property(x => x.VisitType).HasConversion<string>();
         modelBuilder.Entity<VisitEntity>().Property(x => x.Status).HasConversion<string>();
 
         modelBuilder.Entity<SchoolEntity>().HasIndex(x => x.Name);
-        modelBuilder.Entity<UserEntity>().HasIndex(x => new { x.SchoolId, x.Email });
         modelBuilder.Entity<VisitorEntity>().HasIndex(x => new { x.SchoolId, x.FullName, x.Phone });
         modelBuilder.Entity<VisitEntity>().HasIndex(x => new { x.SchoolId, x.Status });
         modelBuilder.Entity<VisitEntity>().HasIndex(x => x.BadgeCode);
@@ -134,19 +152,6 @@ sealed class SchoolEntity
     public bool Active { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public string CreatedByEmail { get; set; } = string.Empty;
-}
-
-sealed class UserEntity
-{
-    public Guid Id { get; set; }
-    public Guid SchoolId { get; set; }
-    public UserRole Role { get; set; }
-    public string Name { get; set; } = string.Empty;
-    public string Email { get; set; } = string.Empty;
-    public string Phone { get; set; } = string.Empty;
-    public bool Active { get; set; }
-    public bool TwoFactorEnabled { get; set; }
-    public string? MfaCode { get; set; }
 }
 
 sealed class VisitorEntity
@@ -196,6 +201,54 @@ sealed class PreRegistrationEntity
     public DateTimeOffset CreatedAt { get; set; }
 }
 
+// ================ JWT SERVICE ================
+
+interface IJwtService
+{
+    string GenerateToken(ApplicationUser user);
+}
+
+class JwtService : IJwtService
+{
+    private readonly IConfiguration _configuration;
+
+    public JwtService(IConfiguration configuration)
+    {
+        _configuration = configuration;
+    }
+
+    public string GenerateToken(ApplicationUser user)
+    {
+        var jwtSecret = _configuration["Jwt:Secret"] ?? throw new InvalidOperationException("JWT Secret not configured");
+        var jwtIssuer = _configuration["Jwt:Issuer"] ?? "krog-vams";
+        var jwtAudience = _configuration["Jwt:Audience"] ?? "krog-vams-client";
+        var jwtExpiryMinutes = int.Parse(_configuration["Jwt:ExpiryMinutes"] ?? "60");
+
+        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret));
+        var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+
+        var claims = new List<Claim>
+        {
+            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new Claim(ClaimTypes.Email, user.Email ?? ""),
+            new Claim("role", user.Role.ToString()),
+            new Claim("schoolId", user.SchoolId.ToString()),
+            new Claim("name", user.FullName),
+            new Claim("mfa", user.TwoFactorEnabled.ToString())
+        };
+
+        var token = new JwtSecurityToken(
+            issuer: jwtIssuer,
+            audience: jwtAudience,
+            claims: claims,
+            expires: DateTime.UtcNow.AddMinutes(jwtExpiryMinutes),
+            signingCredentials: credentials
+        );
+
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+}
+
 static class SeedData
 {
     public static string GenerateMfaCode()
@@ -203,11 +256,13 @@ static class SeedData
         return Random.Shared.Next(100000, 999999).ToString();
     }
 
-    public static async Task InitializeAsync(VamsDbContext db)
+    public static async Task InitializeAsync(VamsDbContext db, UserManager<ApplicationUser> userManager)
     {
-        var systemAdminExists = await db.Users.AnyAsync(u => u.Role == UserRole.SystemAdmin && u.Email == "superadmin@krogvams.com");
-        
-        if (!systemAdminExists)
+        const string defaultPassword = "Password@1";
+
+        // System Admin
+        var systemAdminExists = await userManager.FindByEmailAsync("superadmin@krogvams.com");
+        if (systemAdminExists == null)
         {
             var systemSchoolId = Guid.NewGuid();
             var systemSchool = new SchoolEntity
@@ -219,27 +274,27 @@ static class SeedData
                 CreatedByEmail = "system@krog-vams.local"
             };
             db.Schools.Add(systemSchool);
-            
-            db.Users.Add(new UserEntity
+            await db.SaveChangesAsync();
+
+            var systemAdmin = new ApplicationUser
             {
                 Id = Guid.NewGuid(),
+                UserName = "superadmin@krogvams.com",
+                Email = "superadmin@krogvams.com",
                 SchoolId = systemSchoolId,
                 Role = UserRole.SystemAdmin,
-                Name = "KROG VAMS Superadmin",
-                Email = "superadmin@krogvams.com",
-                Phone = "0000000000",
+                FullName = "KROG VAMS Superadmin",
+                PhoneNumber = "0000000000",
                 Active = true,
-                TwoFactorEnabled = true
-            });
-            
-            await db.SaveChangesAsync();
+                TwoFactorEnabled = true,
+                EmailConfirmed = true
+            };
+            await userManager.CreateAsync(systemAdmin, defaultPassword);
         }
 
+        // Demo School
         var demoSchoolExists = await db.Schools.AnyAsync(s => s.Name == "Demo School");
-        if (demoSchoolExists)
-        {
-            return;
-        }
+        if (demoSchoolExists) return;
 
         var schoolId = Guid.NewGuid();
         var school = new SchoolEntity
@@ -251,73 +306,88 @@ static class SeedData
             CreatedByEmail = "superadmin@krogvams.com"
         };
         db.Schools.Add(school);
+        await db.SaveChangesAsync();
 
-        var adminId = Guid.NewGuid();
-        db.Users.Add(new UserEntity
+        // School Admin
+        var admin = new ApplicationUser
         {
-            Id = adminId,
+            Id = Guid.NewGuid(),
+            UserName = "admin@demo.school",
+            Email = "admin@demo.school",
             SchoolId = schoolId,
             Role = UserRole.SchoolAdmin,
-            Name = "Demo School Admin",
-            Email = "admin@demo.school",
-            Phone = "0700000001",
+            FullName = "Demo School Admin",
+            PhoneNumber = "0700000001",
             Active = true,
-            TwoFactorEnabled = true
-        });
+            TwoFactorEnabled = true,
+            EmailConfirmed = true
+        };
+        await userManager.CreateAsync(admin, defaultPassword);
 
-        var guard1Id = Guid.NewGuid();
-        var guard2Id = Guid.NewGuid();
-        db.Users.AddRange(
-            new UserEntity
-            {
-                Id = guard1Id,
-                SchoolId = schoolId,
-                Role = UserRole.Guard,
-                Name = "Main Gate Guard",
-                Email = "guard1@demo.school",
-                Phone = "0700000002",
-                Active = true,
-                TwoFactorEnabled = true,
-                MfaCode = "12345"
-            },
-            new UserEntity
-            {
-                Id = guard2Id,
-                SchoolId = schoolId,
-                Role = UserRole.Guard,
-                Name = "Side Gate Guard",
-                Email = "guard2@demo.school",
-                Phone = "0700000012",
-                Active = true,
-                TwoFactorEnabled = false
-            });
+        // Guards
+        var guard1 = new ApplicationUser
+        {
+            Id = Guid.NewGuid(),
+            UserName = "guard1@demo.school",
+            Email = "guard1@demo.school",
+            SchoolId = schoolId,
+            Role = UserRole.Guard,
+            FullName = "Main Gate Guard",
+            PhoneNumber = "0700000002",
+            Active = true,
+            TwoFactorEnabled = true,
+            EmailConfirmed = true,
+            MfaCode = "12345"
+        };
+        await userManager.CreateAsync(guard1, defaultPassword);
 
-        var teacher1Id = Guid.NewGuid();
-        var teacher2Id = Guid.NewGuid();
-        db.Users.AddRange(
-            new UserEntity
-            {
-                Id = teacher1Id,
-                SchoolId = schoolId,
-                Role = UserRole.Teacher,
-                Name = "Class A Teacher",
-                Email = "teacher1@demo.school",
-                Phone = "0700000003",
-                Active = true,
-                TwoFactorEnabled = false
-            },
-            new UserEntity
-            {
-                Id = teacher2Id,
-                SchoolId = schoolId,
-                Role = UserRole.Teacher,
-                Name = "Class B Teacher",
-                Email = "teacher2@demo.school",
-                Phone = "0700000013",
-                Active = true,
-                TwoFactorEnabled = false
-            });
+        var guard2 = new ApplicationUser
+        {
+            Id = Guid.NewGuid(),
+            UserName = "guard2@demo.school",
+            Email = "guard2@demo.school",
+            SchoolId = schoolId,
+            Role = UserRole.Guard,
+            FullName = "Side Gate Guard",
+            PhoneNumber = "0700000012",
+            Active = true,
+            TwoFactorEnabled = false,
+            EmailConfirmed = true
+        };
+        await userManager.CreateAsync(guard2, defaultPassword);
 
+        // Teachers
+        var teacher1 = new ApplicationUser
+        {
+            Id = Guid.NewGuid(),
+            UserName = "teacher1@demo.school",
+            Email = "teacher1@demo.school",
+            SchoolId = schoolId,
+            Role = UserRole.Teacher,
+            FullName = "Class A Teacher",
+            PhoneNumber = "0700000003",
+            Active = true,
+            TwoFactorEnabled = false,
+            EmailConfirmed = true
+        };
+        await userManager.CreateAsync(teacher1, defaultPassword);
+
+        var teacher2 = new ApplicationUser
+        {
+            Id = Guid.NewGuid(),
+            UserName = "teacher2@demo.school",
+            Email = "teacher2@demo.school",
+            SchoolId = schoolId,
+            Role = UserRole.Teacher,
+            FullName = "Class B Teacher",
+            PhoneNumber = "0700000013",
+            Active = true,
+            TwoFactorEnabled = false,
+            EmailConfirmed = true
+        };
+        await userManager.CreateAsync(teacher2, defaultPassword);
+
+        // Visitors
         var visitor1 = new VisitorEntity
         {
             Id = Guid.NewGuid(),
@@ -405,6 +475,45 @@ builder.Services.AddSingleton<IMfaService>(sp => new EmailMfaService(
     builder.Configuration["MFA:SmtpPort"] ?? "587"
 ));
 
+// Configure Identity
+builder.Services.AddIdentity<ApplicationUser, IdentityRole<Guid>>(options =>
+{
+    options.Password.RequireDigit = true;
+    options.Password.RequireLowercase = true;
+    options.Password.RequireUppercase = true;
+    options.Password.RequireNonAlphanumeric = true;
+    options.Password.RequiredLength = 8;
+    options.User.RequireUniqueEmail = true;
+    options.SignIn.RequireConfirmedEmail = false;
+})
+.AddEntityFrameworkStores<VamsDbContext>()
+.AddDefaultTokenProviders();
+
+// Configure JWT
+var jwtSecret = builder.Configuration["Jwt:Secret"] ?? Guid.NewGuid().ToString();
+var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret));
+builder.Services
+    .AddAuthentication(options =>
+    {
+        options.DefaultAuthenticateScheme = "Bearer";
+        options.DefaultChallengeScheme = "Bearer";
+    })
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = key,
+            ValidateIssuer = false,
+            ValidateAudience = false,
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.Zero
+        };
+    });
+
+builder.Services.AddAuthorization();
+builder.Services.AddScoped<IJwtService, JwtService>();
+
 builder.Services.AddMemoryCache();
 
 var app = builder.Build();
@@ -417,31 +526,40 @@ if (app.Environment.IsDevelopment())
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<VamsDbContext>();
+    var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
     await db.Database.EnsureCreatedAsync();
-    await SeedData.InitializeAsync(db);
+    await SeedData.InitializeAsync(db, userManager);
 }
 
 app.UseCors("frontend");
 app.UseHttpsRedirection();
+app.UseAuthentication();
+app.UseAuthorization();
 
 var api = app.MapGroup("/api");
 
 var mfaSessions = new Dictionary<string, MfaSession>();
 
-api.MapPost("/auth/login", async (LoginRequest request, VamsDbContext db, IMfaService mfaService, IMemoryCache cache) =>
+api.MapPost("/auth/login", async (LoginRequest request, UserManager<ApplicationUser> userManager, IMfaService mfaService, IJwtService jwtService, IMemoryCache cache) =>
 {
     var email = request.Email.Trim();
-    var user = await db.Users.AsNoTracking()
-        .FirstOrDefaultAsync(u => u.Email == email);
+    var user = await userManager.FindByEmailAsync(email);
 
-    if (user is null)
+    if (user is null || !user.Active)
+    {
+        return Results.Json(new { message = "Invalid credentials" }, statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    var passwordValid = await userManager.CheckPasswordAsync(user, request.Password);
+    if (!passwordValid)
     {
         return Results.Json(new { message = "Invalid credentials" }, statusCode: StatusCodes.Status401Unauthorized);
     }
 
     if (!user.TwoFactorEnabled)
     {
-        return Results.Ok(new LoginResponse(user.Id, user.Role.ToString(), $"demo-token-{user.Id}", RequiresMfa: false));
+        var token = jwtService.GenerateToken(user);
+        return Results.Ok(new LoginResponse(user.Id, user.Role.ToString(), token, RequiresMfa: false));
     }
 
     var mfaCode = user.MfaCode ?? SeedData.GenerateMfaCode();
@@ -449,6 +567,10 @@ api.MapPost("/auth/login", async (LoginRequest request, VamsDbContext db, IMfaSe
     
     try
     {
+        if (string.IsNullOrEmpty(user.Email))
+        {
+            return Results.BadRequest(new { message = "User email not configured" });
+        }
         await mfaService.SendMfaCodeAsync(user.Email, mfaCode);
         cache.Set($"mfa:{sessionId}", new MfaSession { UserId = user.Id, Code = mfaCode, ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5) }, TimeSpan.FromMinutes(5));
         return Results.Ok(new { requiresMfa = true, sessionId, message = "MFA code sent to email" });
@@ -459,7 +581,7 @@ api.MapPost("/auth/login", async (LoginRequest request, VamsDbContext db, IMfaSe
     }
 });
 
-api.MapPost("/auth/verify-mfa", async (VerifyMfaRequest request, VamsDbContext db, IMemoryCache cache) =>
+api.MapPost("/auth/verify-mfa", async (VerifyMfaRequest request, UserManager<ApplicationUser> userManager, IJwtService jwtService, IMemoryCache cache) =>
 {
     if (!cache.TryGetValue($"mfa:{request.SessionId}", out MfaSession? mfaSession) || mfaSession == null)
     {
@@ -471,32 +593,33 @@ api.MapPost("/auth/verify-mfa", async (VerifyMfaRequest request, VamsDbContext d
         return Results.BadRequest(new { message = "Invalid code" });
     }
 
-    var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == mfaSession.UserId);
+    var user = await userManager.FindByIdAsync(mfaSession.UserId.ToString());
     if (user is null)
     {
         return Results.Unauthorized();
     }
 
     cache.Remove($"mfa:{request.SessionId}");
-    return Results.Ok(new LoginResponse(user.Id, user.Role.ToString(), $"demo-token-{user.Id}", RequiresMfa: false));
+    var token = jwtService.GenerateToken(user);
+    return Results.Ok(new LoginResponse(user.Id, user.Role.ToString(), token, RequiresMfa: false));
 });
 
-api.MapGet("/auth/me", (HttpContext context) =>
+api.MapGet("/auth/me", async (HttpContext context, UserManager<ApplicationUser> userManager) =>
 {
-    var authHeader = context.Request.Headers.Authorization.ToString();
-    if (string.IsNullOrEmpty(authHeader) || !authHeader.StartsWith("Bearer "))
+    var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+    if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var userIdGuid))
     {
         return Results.Unauthorized();
     }
 
-    var tokenPart = authHeader.Substring("Bearer ".Length);
-    if (tokenPart.StartsWith("demo-token-") && Guid.TryParse(tokenPart.Replace("demo-token-", ""), out var userId))
+    var user = await userManager.FindByIdAsync(userIdGuid.ToString());
+    if (user is null || !user.Active)
     {
-        return Results.Ok(new { id = userId, message = "Token valid" });
+        return Results.Unauthorized();
     }
 
-    return Results.Unauthorized();
-});
+    return Results.Ok(new { id = user.Id, email = user.Email, name = user.FullName, role = user.Role });
+}).RequireAuthorization();
 
 api.MapGet("/schools", async (VamsDbContext db) =>
 {
@@ -504,7 +627,7 @@ api.MapGet("/schools", async (VamsDbContext db) =>
     return Results.Ok(schools);
 });
 
-api.MapPost("/system-admin/schools", async (CreateSchoolRequest request, VamsDbContext db) =>
+api.MapPost("/system-admin/schools", async (CreateSchoolRequest request, VamsDbContext db, UserManager<ApplicationUser> userManager) =>
 {
     var school = new SchoolEntity
     {
@@ -515,25 +638,32 @@ api.MapPost("/system-admin/schools", async (CreateSchoolRequest request, VamsDbC
         CreatedByEmail = request.SchoolAdminEmail.Trim()
     };
     db.Schools.Add(school);
+    await db.SaveChangesAsync();
 
-    var admin = new UserEntity
+    var admin = new ApplicationUser
     {
         Id = Guid.NewGuid(),
+        UserName = request.SchoolAdminEmail.Trim(),
+        Email = request.SchoolAdminEmail.Trim(),
         SchoolId = school.Id,
         Role = UserRole.SchoolAdmin,
-        Name = request.SchoolAdminName.Trim(),
-        Email = request.SchoolAdminEmail.Trim(),
-        Phone = request.SchoolAdminPhone.Trim(),
+        FullName = request.SchoolAdminName.Trim(),
+        PhoneNumber = request.SchoolAdminPhone.Trim(),
         Active = true,
-        TwoFactorEnabled = true
+        TwoFactorEnabled = true,
+        EmailConfirmed = true
     };
-    db.Users.Add(admin);
+    var result = await userManager.CreateAsync(admin, "TempPassword@123");
+    if (!result.Succeeded)
+    {
+        return Results.BadRequest(new { message = "Failed to create school admin", errors = result.Errors });
+    }
 
     db.ActivityLogs.Add(new ActivityLogEntity
     {
         Id = Guid.NewGuid(),
         SchoolId = school.Id,
-        ActorUserId = Guid.Empty,
+        ActorUserId = admin.Id,
         Action = "SCHOOL_CREATED",
         EntityType = "School",
         EntityId = school.Id.ToString(),
@@ -542,10 +672,10 @@ api.MapPost("/system-admin/schools", async (CreateSchoolRequest request, VamsDbC
     });
 
     await db.SaveChangesAsync();
-    return Results.Created($"/api/schools/{school.Id}", new { school, schoolAdmin = admin });
+    return Results.Created($"/api/schools/{school.Id}", new { school.Id, school.Name, schoolAdmin = new { admin.Id, admin.Email, admin.FullName } });
 });
 
-api.MapPost("/schools/{schoolId:guid}/users", async (Guid schoolId, CreateUserRequest request, VamsDbContext db) =>
+api.MapPost("/schools/{schoolId:guid}/users", async (Guid schoolId, CreateUserRequest request, VamsDbContext db, UserManager<ApplicationUser> userManager) =>
 {
     var schoolExists = await db.Schools.AsNoTracking().AnyAsync(s => s.Id == schoolId);
     if (!schoolExists)
@@ -558,18 +688,24 @@ api.MapPost("/schools/{schoolId:guid}/users", async (Guid schoolId, CreateUserRe
         return Results.BadRequest(new { message = "Use this endpoint to create Guard or Teacher users only." });
     }
 
-    var user = new UserEntity
+    var user = new ApplicationUser
     {
         Id = Guid.NewGuid(),
+        UserName = request.Email.Trim(),
+        Email = request.Email.Trim(),
         SchoolId = schoolId,
         Role = request.Role,
-        Name = request.Name.Trim(),
-        Email = request.Email.Trim(),
-        Phone = request.Phone.Trim(),
+        FullName = request.Name.Trim(),
+        PhoneNumber = request.Phone.Trim(),
         Active = true,
-        TwoFactorEnabled = request.TwoFactorEnabled
+        TwoFactorEnabled = request.TwoFactorEnabled,
+        EmailConfirmed = true
     };
-    db.Users.Add(user);
+    var result = await userManager.CreateAsync(user, "TempPassword@123");
+    if (!result.Succeeded)
+    {
+        return Results.BadRequest(new { message = "Failed to create user", errors = result.Errors });
+    }
 
     db.ActivityLogs.Add(new ActivityLogEntity
     {
@@ -584,14 +720,14 @@ api.MapPost("/schools/{schoolId:guid}/users", async (Guid schoolId, CreateUserRe
     });
 
     await db.SaveChangesAsync();
-    return Results.Created($"/api/users/{user.Id}", user);
+    return Results.Created($"/api/users/{user.Id}", new { user.Id, user.Email, user.FullName, user.Role });
 });
 
 api.MapGet("/schools/{schoolId:guid}/users", async (Guid schoolId, VamsDbContext db) =>
 {
     var users = await db.Users.AsNoTracking()
         .Where(x => x.SchoolId == schoolId)
-        .OrderBy(x => x.Name)
+        .OrderBy(x => x.FullName)
         .ToListAsync();
     return Results.Ok(users);
 });
