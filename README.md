@@ -132,6 +132,12 @@ dotnet run
 
 Backend default API base URL:
 - `http://localhost:5062/api` (or the URL shown by `dotnet run`)
+- Database: Azure SQL via `ConnectionStrings__AzureSql` (or `AZURE_SQL_CONNECTION_STRING`) environment variable.
+
+Example:
+```bash
+export ConnectionStrings__AzureSql="Server=tcp:<server>.database.windows.net,1433;Initial Catalog=<database>;Persist Security Info=False;User ID=<user>;******;MultipleActiveResultSets=False;Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;"
+```
 
 ### Frontend (React)
 ```bash
@@ -146,6 +152,7 @@ Frontend default URL:
 
 Set API URL for frontend:
 - `VITE_API_BASE_URL=http://localhost:5062/api`
+- For deployed frontend, set this to your Azure backend URL, e.g. `https://<app-name>.azurewebsites.net/api`
 
 ## Implemented MVP API Endpoints
 
@@ -193,6 +200,8 @@ cd /home/runner/work/krog-vams/krog-vams/backend
 dotnet publish -c Release
 ```
 Deploy published output to Azure App Service.
+Set App Service setting:
+- `ConnectionStrings__AzureSql=<your Azure SQL connection string>`
 
 #### Option B: Container deploy (App Service / Container Apps)
 ```bash
@@ -200,3 +209,5 @@ cd /home/runner/work/krog-vams/krog-vams/backend
 docker build -t krog-vams-backend .
 ```
 Use `/backend/Dockerfile` and push the image to Azure Container Registry, then deploy.
+Set container environment variable:
+- `ConnectionStrings__AzureSql=<your Azure SQL connection string>`

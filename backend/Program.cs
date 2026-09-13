@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -11,7 +11,13 @@ builder.Services.AddCors(options =>
             .AllowAnyHeader()
             .AllowAnyMethod());
 });
-builder.Services.AddSingleton<AppState>();
+
+var connectionString = builder.Configuration.GetConnectionString("AzureSql")
+    ?? builder.Configuration["AZURE_SQL_CONNECTION_STRING"]
+    ?? throw new InvalidOperationException("Missing Azure SQL connection string. Set ConnectionStrings:AzureSql or AZURE_SQL_CONNECTION_STRING.");
+
+builder.Services.AddDbContext<VamsDbContext>(options =>
+    options.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure()));
 
 var app = builder.Build();
 
@@ -20,15 +26,23 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<VamsDbContext>();
+    await db.Database.EnsureCreatedAsync();
+    await SeedData.InitializeAsync(db);
+}
+
 app.UseCors("frontend");
 app.UseHttpsRedirection();
 
 var api = app.MapGroup("/api");
 
-api.MapPost("/auth/login", (LoginRequest request, AppState state) =>
+api.MapPost("/auth/login", async (LoginRequest request, VamsDbContext db) =>
 {
-    var user = state.Users.Values.FirstOrDefault(u =>
-        string.Equals(u.Email, request.Email, StringComparison.OrdinalIgnoreCase));
+    var email = request.Email.Trim();
+    var user = await db.Users.AsNoTracking()
+        .FirstOrDefaultAsync(u => u.Email == email);
 
     if (user is null)
     {
@@ -43,36 +57,57 @@ api.MapPost("/auth/login", (LoginRequest request, AppState state) =>
     return Results.Ok(new LoginResponse(user.Id, user.Role.ToString(), $"demo-token-{user.Id}"));
 });
 
-api.MapGet("/schools", (AppState state) =>
-    Results.Ok(state.Schools.Values.OrderBy(x => x.Name)));
-
-api.MapPost("/system-admin/schools", (CreateSchoolRequest request, AppState state) =>
+api.MapGet("/schools", async (VamsDbContext db) =>
 {
-    var schoolId = Guid.NewGuid();
-    var school = new School(schoolId, request.Name.Trim(), true, DateTimeOffset.UtcNow, request.SchoolAdminEmail.Trim());
-    state.Schools[schoolId] = school;
-
-    var schoolAdminId = Guid.NewGuid();
-    var admin = new User(
-        schoolAdminId,
-        schoolId,
-        UserRole.SchoolAdmin,
-        request.SchoolAdminName.Trim(),
-        request.SchoolAdminEmail.Trim(),
-        request.SchoolAdminPhone.Trim(),
-        true,
-        true);
-    state.Users[schoolAdminId] = admin;
-
-    state.AddLog(schoolId, Guid.Empty, "SCHOOL_CREATED", "School", schoolId.ToString(),
-        $"School {school.Name} created with admin {admin.Email}");
-
-    return Results.Created($"/api/schools/{schoolId}", new { school, schoolAdmin = admin });
+    var schools = await db.Schools.AsNoTracking().OrderBy(x => x.Name).ToListAsync();
+    return Results.Ok(schools);
 });
 
-api.MapPost("/schools/{schoolId:guid}/users", (Guid schoolId, CreateUserRequest request, AppState state) =>
+api.MapPost("/system-admin/schools", async (CreateSchoolRequest request, VamsDbContext db) =>
 {
-    if (!state.Schools.ContainsKey(schoolId))
+    var school = new SchoolEntity
+    {
+        Id = Guid.NewGuid(),
+        Name = request.Name.Trim(),
+        Active = true,
+        CreatedAt = DateTimeOffset.UtcNow,
+        CreatedByEmail = request.SchoolAdminEmail.Trim()
+    };
+    db.Schools.Add(school);
+
+    var admin = new UserEntity
+    {
+        Id = Guid.NewGuid(),
+        SchoolId = school.Id,
+        Role = UserRole.SchoolAdmin,
+        Name = request.SchoolAdminName.Trim(),
+        Email = request.SchoolAdminEmail.Trim(),
+        Phone = request.SchoolAdminPhone.Trim(),
+        Active = true,
+        TwoFactorEnabled = true
+    };
+    db.Users.Add(admin);
+
+    db.ActivityLogs.Add(new ActivityLogEntity
+    {
+        Id = Guid.NewGuid(),
+        SchoolId = school.Id,
+        ActorUserId = Guid.Empty,
+        Action = "SCHOOL_CREATED",
+        EntityType = "School",
+        EntityId = school.Id.ToString(),
+        Details = $"School {school.Name} created with admin {admin.Email}",
+        Timestamp = DateTimeOffset.UtcNow
+    });
+
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/schools/{school.Id}", new { school, schoolAdmin = admin });
+});
+
+api.MapPost("/schools/{schoolId:guid}/users", async (Guid schoolId, CreateUserRequest request, VamsDbContext db) =>
+{
+    var schoolExists = await db.Schools.AsNoTracking().AnyAsync(s => s.Id == schoolId);
+    if (!schoolExists)
     {
         return Results.NotFound(new { message = "School not found." });
     }
@@ -82,156 +117,225 @@ api.MapPost("/schools/{schoolId:guid}/users", (Guid schoolId, CreateUserRequest 
         return Results.BadRequest(new { message = "Use this endpoint to create Guard or Teacher users only." });
     }
 
-    var userId = Guid.NewGuid();
-    var user = new User(
-        userId,
-        schoolId,
-        request.Role,
-        request.Name.Trim(),
-        request.Email.Trim(),
-        request.Phone.Trim(),
-        true,
-        request.TwoFactorEnabled);
+    var user = new UserEntity
+    {
+        Id = Guid.NewGuid(),
+        SchoolId = schoolId,
+        Role = request.Role,
+        Name = request.Name.Trim(),
+        Email = request.Email.Trim(),
+        Phone = request.Phone.Trim(),
+        Active = true,
+        TwoFactorEnabled = request.TwoFactorEnabled
+    };
+    db.Users.Add(user);
 
-    state.Users[userId] = user;
-    state.AddLog(schoolId, userId, "USER_CREATED", "User", userId.ToString(), $"Created {request.Role} user");
+    db.ActivityLogs.Add(new ActivityLogEntity
+    {
+        Id = Guid.NewGuid(),
+        SchoolId = schoolId,
+        ActorUserId = user.Id,
+        Action = "USER_CREATED",
+        EntityType = "User",
+        EntityId = user.Id.ToString(),
+        Details = $"Created {request.Role} user",
+        Timestamp = DateTimeOffset.UtcNow
+    });
 
-    return Results.Created($"/api/users/{userId}", user);
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/users/{user.Id}", user);
 });
 
-api.MapGet("/schools/{schoolId:guid}/users", (Guid schoolId, AppState state) =>
+api.MapGet("/schools/{schoolId:guid}/users", async (Guid schoolId, VamsDbContext db) =>
 {
-    var users = state.Users.Values.Where(x => x.SchoolId == schoolId).OrderBy(x => x.Name).ToList();
+    var users = await db.Users.AsNoTracking()
+        .Where(x => x.SchoolId == schoolId)
+        .OrderBy(x => x.Name)
+        .ToListAsync();
     return Results.Ok(users);
 });
 
-api.MapGet("/schools/{schoolId:guid}/visitors", (Guid schoolId, AppState state) =>
+api.MapGet("/schools/{schoolId:guid}/visitors", async (Guid schoolId, VamsDbContext db) =>
 {
-    var visitors = state.Visitors.Values.Where(x => x.SchoolId == schoolId).OrderBy(x => x.FullName).ToList();
+    var visitors = await db.Visitors.AsNoTracking()
+        .Where(x => x.SchoolId == schoolId)
+        .OrderBy(x => x.FullName)
+        .ToListAsync();
     return Results.Ok(visitors);
 });
 
-api.MapPost("/visitors/pre-register", (PreRegisterVisitorRequest request, AppState state) =>
+api.MapPost("/visitors/pre-register", async (PreRegisterVisitorRequest request, VamsDbContext db) =>
 {
-    if (!state.Schools.ContainsKey(request.SchoolId))
+    var schoolExists = await db.Schools.AsNoTracking().AnyAsync(s => s.Id == request.SchoolId);
+    if (!schoolExists)
     {
         return Results.NotFound(new { message = "School not found." });
     }
 
-    var visitor = state.GetOrCreateVisitor(
+    var visitor = await db.GetOrCreateVisitorAsync(
         request.SchoolId,
         request.FullName,
         request.Phone,
         request.VehicleLicensePlate);
 
     var qrToken = $"qr-{Guid.NewGuid():N}";
-    var preRegistration = new PreRegistration(
-        Guid.NewGuid(),
-        request.SchoolId,
-        visitor.Id,
-        request.PurposeOfVisit.Trim(),
-        request.HostTeacherName.Trim(),
-        qrToken,
-        DateTimeOffset.UtcNow);
+    var preRegistration = new PreRegistrationEntity
+    {
+        Id = Guid.NewGuid(),
+        SchoolId = request.SchoolId,
+        VisitorId = visitor.Id,
+        Purpose = request.PurposeOfVisit.Trim(),
+        HostTeacherName = request.HostTeacherName.Trim(),
+        QrToken = qrToken,
+        CreatedAt = DateTimeOffset.UtcNow
+    };
+    db.PreRegistrations.Add(preRegistration);
 
-    state.PreRegistrations[preRegistration.Id] = preRegistration;
-    state.AddLog(request.SchoolId, Guid.Empty, "VISITOR_PRE_REGISTERED", "Visitor", visitor.Id.ToString(), $"QR token issued: {qrToken}");
+    db.ActivityLogs.Add(new ActivityLogEntity
+    {
+        Id = Guid.NewGuid(),
+        SchoolId = request.SchoolId,
+        ActorUserId = Guid.Empty,
+        Action = "VISITOR_PRE_REGISTERED",
+        EntityType = "Visitor",
+        EntityId = visitor.Id.ToString(),
+        Details = $"QR token issued: {qrToken}",
+        Timestamp = DateTimeOffset.UtcNow
+    });
 
+    await db.SaveChangesAsync();
     return Results.Ok(preRegistration);
 });
 
-api.MapPost("/visitors/walkin-checkin", (WalkInCheckInRequest request, AppState state) =>
+api.MapPost("/visitors/walkin-checkin", async (WalkInCheckInRequest request, VamsDbContext db) =>
 {
-    if (!state.Schools.ContainsKey(request.SchoolId))
+    var schoolExists = await db.Schools.AsNoTracking().AnyAsync(s => s.Id == request.SchoolId);
+    if (!schoolExists)
     {
         return Results.NotFound(new { message = "School not found." });
     }
 
-    var visitor = state.GetOrCreateVisitor(
+    var visitor = await db.GetOrCreateVisitorAsync(
         request.SchoolId,
         request.FullName,
         request.ContactPhoneNumber,
         request.VehicleLicensePlate);
 
-    var visit = new Visit(
-        Guid.NewGuid(),
-        request.SchoolId,
-        visitor.Id,
-        VisitType.WalkIn,
-        request.PurposeOfVisit.Trim(),
-        null,
-        null,
-        DateTimeOffset.UtcNow,
-        null,
-        VisitStatus.In,
-        $"badge-{Guid.NewGuid():N}");
+    var visit = new VisitEntity
+    {
+        Id = Guid.NewGuid(),
+        SchoolId = request.SchoolId,
+        VisitorId = visitor.Id,
+        VisitType = VisitType.WalkIn,
+        Purpose = request.PurposeOfVisit.Trim(),
+        CheckedInAt = DateTimeOffset.UtcNow,
+        Status = VisitStatus.In,
+        BadgeCode = $"badge-{Guid.NewGuid():N}"
+    };
+    db.Visits.Add(visit);
 
-    state.Visits[visit.Id] = visit;
-    state.AddLog(request.SchoolId, Guid.Empty, "VISITOR_CHECKED_IN_WALKIN", "Visit", visit.Id.ToString(), $"Badge: {visit.BadgeCode}");
+    db.ActivityLogs.Add(new ActivityLogEntity
+    {
+        Id = Guid.NewGuid(),
+        SchoolId = request.SchoolId,
+        ActorUserId = Guid.Empty,
+        Action = "VISITOR_CHECKED_IN_WALKIN",
+        EntityType = "Visit",
+        EntityId = visit.Id.ToString(),
+        Details = $"Badge: {visit.BadgeCode}",
+        Timestamp = DateTimeOffset.UtcNow
+    });
 
+    await db.SaveChangesAsync();
     return Results.Ok(visit);
 });
 
-api.MapPost("/visits/qr-checkin", (QrCheckInRequest request, AppState state) =>
+api.MapPost("/visits/qr-checkin", async (QrCheckInRequest request, VamsDbContext db) =>
 {
-    var registration = state.PreRegistrations.Values.FirstOrDefault(x => x.QrToken == request.QrToken.Trim());
+    var qr = request.QrToken.Trim();
+    var registration = await db.PreRegistrations.AsNoTracking()
+        .FirstOrDefaultAsync(x => x.QrToken == qr);
     if (registration is null)
     {
         return Results.NotFound(new { message = "QR token not recognized." });
     }
 
-    var visit = new Visit(
-        Guid.NewGuid(),
-        registration.SchoolId,
-        registration.VisitorId,
-        VisitType.PreRegistered,
-        registration.Purpose,
-        registration.HostTeacherName,
-        registration.QrToken,
-        DateTimeOffset.UtcNow,
-        null,
-        VisitStatus.In,
-        $"badge-{Guid.NewGuid():N}");
+    var visit = new VisitEntity
+    {
+        Id = Guid.NewGuid(),
+        SchoolId = registration.SchoolId,
+        VisitorId = registration.VisitorId,
+        VisitType = VisitType.PreRegistered,
+        Purpose = registration.Purpose,
+        HostTeacherName = registration.HostTeacherName,
+        QrToken = registration.QrToken,
+        CheckedInAt = DateTimeOffset.UtcNow,
+        Status = VisitStatus.In,
+        BadgeCode = $"badge-{Guid.NewGuid():N}"
+    };
+    db.Visits.Add(visit);
 
-    state.Visits[visit.Id] = visit;
-    state.AddLog(registration.SchoolId, Guid.Empty, "VISITOR_CHECKED_IN_QR", "Visit", visit.Id.ToString(), $"QR: {registration.QrToken}");
+    db.ActivityLogs.Add(new ActivityLogEntity
+    {
+        Id = Guid.NewGuid(),
+        SchoolId = registration.SchoolId,
+        ActorUserId = Guid.Empty,
+        Action = "VISITOR_CHECKED_IN_QR",
+        EntityType = "Visit",
+        EntityId = visit.Id.ToString(),
+        Details = $"QR: {registration.QrToken}",
+        Timestamp = DateTimeOffset.UtcNow
+    });
 
+    await db.SaveChangesAsync();
     return Results.Ok(visit);
 });
 
-api.MapPost("/visits/badge-checkout", (BadgeCheckoutRequest request, AppState state) =>
+api.MapPost("/visits/badge-checkout", async (BadgeCheckoutRequest request, VamsDbContext db) =>
 {
-    var visit = state.Visits.Values.FirstOrDefault(x =>
-        x.BadgeCode == request.BadgeCode.Trim() && x.Status == VisitStatus.In);
-
+    var badge = request.BadgeCode.Trim();
+    var visit = await db.Visits.FirstOrDefaultAsync(x =>
+        x.BadgeCode == badge && x.Status == VisitStatus.In);
     if (visit is null)
     {
         return Results.NotFound(new { message = "Active visit for badge not found." });
     }
 
-    var checkedOut = visit with
+    visit.CheckedOutAt = DateTimeOffset.UtcNow;
+    visit.Status = VisitStatus.Out;
+
+    db.ActivityLogs.Add(new ActivityLogEntity
     {
-        CheckedOutAt = DateTimeOffset.UtcNow,
-        Status = VisitStatus.Out
-    };
+        Id = Guid.NewGuid(),
+        SchoolId = visit.SchoolId,
+        ActorUserId = Guid.Empty,
+        Action = "VISITOR_CHECKED_OUT",
+        EntityType = "Visit",
+        EntityId = visit.Id.ToString(),
+        Details = $"Badge: {visit.BadgeCode}",
+        Timestamp = DateTimeOffset.UtcNow
+    });
 
-    state.Visits[visit.Id] = checkedOut;
-    state.AddLog(visit.SchoolId, Guid.Empty, "VISITOR_CHECKED_OUT", "Visit", visit.Id.ToString(), $"Badge: {visit.BadgeCode}");
-
-    return Results.Ok(checkedOut);
+    await db.SaveChangesAsync();
+    return Results.Ok(visit);
 });
 
-api.MapGet("/schools/{schoolId:guid}/visits", (Guid schoolId, AppState state) =>
+api.MapGet("/schools/{schoolId:guid}/visits", async (Guid schoolId, VamsDbContext db) =>
 {
-    var visits = state.Visits.Values.Where(x => x.SchoolId == schoolId)
-        .OrderByDescending(x => x.CheckedInAt).ToList();
+    var visits = await db.Visits.AsNoTracking()
+        .Where(x => x.SchoolId == schoolId)
+        .OrderByDescending(x => x.CheckedInAt)
+        .ToListAsync();
     return Results.Ok(visits);
 });
 
-api.MapGet("/schools/{schoolId:guid}/activity-logs", (Guid schoolId, AppState state) =>
+api.MapGet("/schools/{schoolId:guid}/activity-logs", async (Guid schoolId, VamsDbContext db) =>
 {
-    var logs = state.ActivityLogs.Where(x => x.SchoolId == schoolId)
-        .OrderByDescending(x => x.Timestamp).Take(200).ToList();
+    var logs = await db.ActivityLogs.AsNoTracking()
+        .Where(x => x.SchoolId == schoolId)
+        .OrderByDescending(x => x.Timestamp)
+        .Take(200)
+        .ToListAsync();
     return Results.Ok(logs);
 });
 
@@ -257,24 +361,6 @@ enum VisitStatus
     Out
 }
 
-record School(Guid Id, string Name, bool Active, DateTimeOffset CreatedAt, string CreatedByEmail);
-record User(Guid Id, Guid SchoolId, UserRole Role, string Name, string Email, string Phone, bool Active, bool TwoFactorEnabled);
-record Visitor(Guid Id, Guid SchoolId, string FullName, string Phone, string VehicleLicensePlate);
-record Visit(
-    Guid Id,
-    Guid SchoolId,
-    Guid VisitorId,
-    VisitType VisitType,
-    string Purpose,
-    string? HostTeacherName,
-    string? QrToken,
-    DateTimeOffset CheckedInAt,
-    DateTimeOffset? CheckedOutAt,
-    VisitStatus Status,
-    string BadgeCode);
-record ActivityLog(Guid Id, Guid SchoolId, Guid ActorUserId, string Action, string EntityType, string EntityId, string Details, DateTimeOffset Timestamp);
-record PreRegistration(Guid Id, Guid SchoolId, Guid VisitorId, string Purpose, string HostTeacherName, string QrToken, DateTimeOffset CreatedAt);
-
 record LoginRequest(string Email, bool RequireTwoFactorCode, string? TwoFactorCode);
 record LoginResponse(Guid UserId, string Role, string AccessToken);
 record CreateSchoolRequest(string Name, string SchoolAdminName, string SchoolAdminEmail, string SchoolAdminPhone);
@@ -284,56 +370,194 @@ record WalkInCheckInRequest(Guid SchoolId, string FullName, string ContactPhoneN
 record QrCheckInRequest(string QrToken);
 record BadgeCheckoutRequest(string BadgeCode);
 
-sealed class AppState
+sealed class VamsDbContext(DbContextOptions<VamsDbContext> options) : DbContext(options)
 {
-    public ConcurrentDictionary<Guid, School> Schools { get; } = new();
-    public ConcurrentDictionary<Guid, User> Users { get; } = new();
-    public ConcurrentDictionary<Guid, Visitor> Visitors { get; } = new();
-    public ConcurrentDictionary<Guid, Visit> Visits { get; } = new();
-    public ConcurrentDictionary<Guid, PreRegistration> PreRegistrations { get; } = new();
-    public ConcurrentBag<ActivityLog> ActivityLogs { get; } = new();
+    public DbSet<SchoolEntity> Schools => Set<SchoolEntity>();
+    public DbSet<UserEntity> Users => Set<UserEntity>();
+    public DbSet<VisitorEntity> Visitors => Set<VisitorEntity>();
+    public DbSet<VisitEntity> Visits => Set<VisitEntity>();
+    public DbSet<ActivityLogEntity> ActivityLogs => Set<ActivityLogEntity>();
+    public DbSet<PreRegistrationEntity> PreRegistrations => Set<PreRegistrationEntity>();
 
-    public AppState()
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        var systemSchoolId = Guid.NewGuid();
-        Schools[systemSchoolId] = new School(systemSchoolId, "Demo School", true, DateTimeOffset.UtcNow, "system@krog-vams.local");
+        modelBuilder.Entity<UserEntity>().Property(x => x.Role).HasConversion<string>();
+        modelBuilder.Entity<VisitEntity>().Property(x => x.VisitType).HasConversion<string>();
+        modelBuilder.Entity<VisitEntity>().Property(x => x.Status).HasConversion<string>();
 
-        var systemAdmin = new User(Guid.NewGuid(), systemSchoolId, UserRole.SystemAdmin, "System Admin", "sysadmin@krog-vams.local", "0000000000", true, true);
-        Users[systemAdmin.Id] = systemAdmin;
-
-        var schoolAdmin = new User(Guid.NewGuid(), systemSchoolId, UserRole.SchoolAdmin, "Demo School Admin", "admin@demo.school", "0700000001", true, true);
-        var guard = new User(Guid.NewGuid(), systemSchoolId, UserRole.Guard, "Main Gate Guard", "guard@demo.school", "0700000002", true, false);
-        var teacher = new User(Guid.NewGuid(), systemSchoolId, UserRole.Teacher, "Class Teacher", "teacher@demo.school", "0700000003", true, false);
-
-        Users[schoolAdmin.Id] = schoolAdmin;
-        Users[guard.Id] = guard;
-        Users[teacher.Id] = teacher;
+        modelBuilder.Entity<SchoolEntity>().HasIndex(x => x.Name);
+        modelBuilder.Entity<UserEntity>().HasIndex(x => new { x.SchoolId, x.Email });
+        modelBuilder.Entity<VisitorEntity>().HasIndex(x => new { x.SchoolId, x.FullName, x.Phone });
+        modelBuilder.Entity<VisitEntity>().HasIndex(x => new { x.SchoolId, x.Status });
+        modelBuilder.Entity<VisitEntity>().HasIndex(x => x.BadgeCode);
+        modelBuilder.Entity<PreRegistrationEntity>().HasIndex(x => x.QrToken).IsUnique();
+        modelBuilder.Entity<ActivityLogEntity>().HasIndex(x => new { x.SchoolId, x.Timestamp });
     }
 
-    public Visitor GetOrCreateVisitor(Guid schoolId, string fullName, string phone, string vehiclePlate)
+    public async Task<VisitorEntity> GetOrCreateVisitorAsync(Guid schoolId, string fullName, string phone, string vehiclePlate)
     {
         var normalizedName = fullName.Trim();
         var normalizedPhone = phone.Trim();
+        var normalizedPlate = vehiclePlate.Trim();
 
-        var existing = Visitors.Values.FirstOrDefault(v =>
+        var existing = await Visitors.FirstOrDefaultAsync(v =>
             v.SchoolId == schoolId &&
-            string.Equals(v.FullName, normalizedName, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(v.Phone, normalizedPhone, StringComparison.OrdinalIgnoreCase));
+            v.FullName == normalizedName &&
+            v.Phone == normalizedPhone);
 
         if (existing is not null)
         {
-            var updated = existing with { VehicleLicensePlate = vehiclePlate.Trim() };
-            Visitors[existing.Id] = updated;
-            return updated;
+            existing.VehicleLicensePlate = normalizedPlate;
+            return existing;
         }
 
-        var visitor = new Visitor(Guid.NewGuid(), schoolId, normalizedName, normalizedPhone, vehiclePlate.Trim());
-        Visitors[visitor.Id] = visitor;
+        var visitor = new VisitorEntity
+        {
+            Id = Guid.NewGuid(),
+            SchoolId = schoolId,
+            FullName = normalizedName,
+            Phone = normalizedPhone,
+            VehicleLicensePlate = normalizedPlate
+        };
+        Visitors.Add(visitor);
         return visitor;
     }
+}
 
-    public void AddLog(Guid schoolId, Guid actorUserId, string action, string entityType, string entityId, string details)
+static class SeedData
+{
+    public static async Task InitializeAsync(VamsDbContext db)
     {
-        ActivityLogs.Add(new ActivityLog(Guid.NewGuid(), schoolId, actorUserId, action, entityType, entityId, details, DateTimeOffset.UtcNow));
+        if (await db.Schools.AnyAsync())
+        {
+            return;
+        }
+
+        var schoolId = Guid.NewGuid();
+        var school = new SchoolEntity
+        {
+            Id = schoolId,
+            Name = "Demo School",
+            Active = true,
+            CreatedAt = DateTimeOffset.UtcNow,
+            CreatedByEmail = "system@krog-vams.local"
+        };
+        db.Schools.Add(school);
+
+        db.Users.AddRange(
+            new UserEntity
+            {
+                Id = Guid.NewGuid(),
+                SchoolId = schoolId,
+                Role = UserRole.SystemAdmin,
+                Name = "System Admin",
+                Email = "sysadmin@krog-vams.local",
+                Phone = "0000000000",
+                Active = true,
+                TwoFactorEnabled = true
+            },
+            new UserEntity
+            {
+                Id = Guid.NewGuid(),
+                SchoolId = schoolId,
+                Role = UserRole.SchoolAdmin,
+                Name = "Demo School Admin",
+                Email = "admin@demo.school",
+                Phone = "0700000001",
+                Active = true,
+                TwoFactorEnabled = true
+            },
+            new UserEntity
+            {
+                Id = Guid.NewGuid(),
+                SchoolId = schoolId,
+                Role = UserRole.Guard,
+                Name = "Main Gate Guard",
+                Email = "guard@demo.school",
+                Phone = "0700000002",
+                Active = true,
+                TwoFactorEnabled = false
+            },
+            new UserEntity
+            {
+                Id = Guid.NewGuid(),
+                SchoolId = schoolId,
+                Role = UserRole.Teacher,
+                Name = "Class Teacher",
+                Email = "teacher@demo.school",
+                Phone = "0700000003",
+                Active = true,
+                TwoFactorEnabled = false
+            });
+
+        await db.SaveChangesAsync();
     }
+}
+
+sealed class SchoolEntity
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public bool Active { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public string CreatedByEmail { get; set; } = string.Empty;
+}
+
+sealed class UserEntity
+{
+    public Guid Id { get; set; }
+    public Guid SchoolId { get; set; }
+    public UserRole Role { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+    public string Phone { get; set; } = string.Empty;
+    public bool Active { get; set; }
+    public bool TwoFactorEnabled { get; set; }
+}
+
+sealed class VisitorEntity
+{
+    public Guid Id { get; set; }
+    public Guid SchoolId { get; set; }
+    public string FullName { get; set; } = string.Empty;
+    public string Phone { get; set; } = string.Empty;
+    public string VehicleLicensePlate { get; set; } = string.Empty;
+}
+
+sealed class VisitEntity
+{
+    public Guid Id { get; set; }
+    public Guid SchoolId { get; set; }
+    public Guid VisitorId { get; set; }
+    public VisitType VisitType { get; set; }
+    public string Purpose { get; set; } = string.Empty;
+    public string? HostTeacherName { get; set; }
+    public string? QrToken { get; set; }
+    public DateTimeOffset CheckedInAt { get; set; }
+    public DateTimeOffset? CheckedOutAt { get; set; }
+    public VisitStatus Status { get; set; }
+    public string BadgeCode { get; set; } = string.Empty;
+}
+
+sealed class ActivityLogEntity
+{
+    public Guid Id { get; set; }
+    public Guid SchoolId { get; set; }
+    public Guid ActorUserId { get; set; }
+    public string Action { get; set; } = string.Empty;
+    public string EntityType { get; set; } = string.Empty;
+    public string EntityId { get; set; } = string.Empty;
+    public string Details { get; set; } = string.Empty;
+    public DateTimeOffset Timestamp { get; set; }
+}
+
+sealed class PreRegistrationEntity
+{
+    public Guid Id { get; set; }
+    public Guid SchoolId { get; set; }
+    public Guid VisitorId { get; set; }
+    public string Purpose { get; set; } = string.Empty;
+    public string HostTeacherName { get; set; } = string.Empty;
+    public string QrToken { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; }
 }
