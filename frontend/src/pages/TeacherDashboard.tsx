@@ -1,248 +1,253 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import '../styles/dashboard.css'
-
-interface PreRegistration {
-  id: string
-  visitorId: string
-  purpose: string
-  hostTeacherName: string
-  qrToken: string
-  createdAt: string
-}
 
 export const TeacherDashboard = () => {
   const navigate = useNavigate()
-  const { user, logout } = useAuth()
-  const [registrations, setRegistrations] = useState<PreRegistration[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [showPreRegister, setShowPreRegister] = useState(false)
+  const { user, logout, schoolId } = useAuth()
   const [formData, setFormData] = useState({
     fullName: '',
     phone: '',
     vehiclePlate: '',
     purpose: '',
+    hostTeacher: user?.name || '',
   })
+  const [message, setMessage] = useState({ type: '', text: '' })
+  const [registeredQr, setRegisteredQr] = useState<string | null>(null)
+  const [showQr, setShowQr] = useState(false)
 
   const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5062/api'
 
-  useEffect(() => {
-    if (user?.schoolId) {
-      fetchRegistrations()
-    }
-  }, [user?.schoolId])
-
-  const fetchRegistrations = async () => {
-    if (!user?.schoolId) return
-    try {
-      setIsLoading(true)
-      const response = await fetch(`${API_BASE}/schools/${user.schoolId}/visitors`)
-      if (response.ok) {
-        const data = await response.json()
-        setRegistrations(data)
-      }
-    } catch (err) {
-      setError('Failed to load registrations')
-      console.error(err)
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  const handlePreRegister = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!user?.schoolId) return
+    if (!schoolId || !formData.fullName || !formData.phone || !formData.purpose) {
+      setMessage({ type: 'error', text: 'Please fill in all required fields' })
+      return
+    }
 
     try {
       const response = await fetch(`${API_BASE}/visitors/pre-register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          schoolId: user.schoolId,
+          schoolId,
           fullName: formData.fullName,
           phone: formData.phone,
           vehicleLicensePlate: formData.vehiclePlate,
           purposeOfVisit: formData.purpose,
-          hostTeacherName: user.name,
+          hostTeacherName: formData.hostTeacher,
         }),
       })
 
       if (response.ok) {
-        const preReg = await response.json()
-        setFormData({ fullName: '', phone: '', vehiclePlate: '', purpose: '' })
-        setShowPreRegister(false)
-        fetchRegistrations()
-        
-        // Show QR token for display/printing
-        alert(`Pre-registration successful!\n\nQR Token: ${preReg.qrToken}\n\nShare this with the visitor for gate entry.`)
+        const result = await response.json()
+        setRegisteredQr(result.qrToken)
+        setShowQr(true)
+        setMessage({ type: 'success', text: `✓ Visitor "${formData.fullName}" pre-registered successfully!` })
+        setFormData({ fullName: '', phone: '', vehiclePlate: '', purpose: '', hostTeacher: user?.name || '' })
+        setTimeout(() => setMessage({ type: '', text: '' }), 3000)
       } else {
-        setError('Failed to pre-register visitor')
+        setMessage({ type: 'error', text: 'Failed to pre-register visitor' })
       }
-    } catch (err) {
-      setError('Failed to pre-register visitor')
-      console.error(err)
+    } catch (error) {
+      setMessage({ type: 'error', text: 'Error registering visitor' })
     }
   }
 
-  const handleLogout = async () => {
-    await logout()
-    navigate('/login')
-  }
-
-  if (user?.role !== 'Teacher') {
-    return <div>Unauthorized</div>
+  const copyQrToken = () => {
+    if (registeredQr) {
+      navigator.clipboard.writeText(registeredQr)
+      alert('QR token copied to clipboard!')
+    }
   }
 
   return (
-    <div className="dashboard-container">
-      <nav className="dashboard-nav">
-        <div className="nav-brand">
-          <div className="brand-icon">👨‍🏫</div>
-          <h1>Teacher Dashboard - Visitor Pre-registration</h1>
-        </div>
-        <div className="nav-user">
-          <span className="user-name">{user?.name}</span>
-          <span className="user-role">{user?.role}</span>
-          <button className="btn-logout" onClick={handleLogout}>
-            Logout
-          </button>
-        </div>
-      </nav>
-
-      <main className="dashboard-content">
-        <div className="welcome-card">
-          <h2>Welcome, {user?.name}!</h2>
-          <p>Pre-register expected visitors and contractors for faster gate entry.</p>
-        </div>
-
-        {error && <div className="error-message">{error}</div>}
-
-        <div className="dashboard-grid">
-          <div className="dashboard-card">
-            <div className="card-icon">👥</div>
-            <h3>Pre-registered Visitors</h3>
-            <p>{registrations.length} total</p>
-            <button className="card-btn">View All</button>
-          </div>
-
-          <div className="dashboard-card">
-            <div className="card-icon">📝</div>
-            <h3>My Class</h3>
-            <p>Class information and students</p>
-            <button className="card-btn">View Details</button>
-          </div>
-
-          <div className="dashboard-card">
-            <div className="card-icon">📊</div>
-            <h3>Activity Log</h3>
-            <p>View visitor check-ins</p>
-            <button className="card-btn">View Logs</button>
-          </div>
-
-          <div className="dashboard-card">
-            <div className="card-icon">⚙️</div>
-            <h3>Settings</h3>
-            <p>Manage your preferences</p>
-            <button className="card-btn">Configure</button>
-          </div>
-        </div>
-
-        <div className="section">
-          <div className="section-header">
-            <h3>Visitor Pre-registration</h3>
-            <button className="btn-primary" onClick={() => setShowPreRegister(!showPreRegister)}>
-              {showPreRegister ? 'Cancel' : '+ Pre-register Visitor'}
+    <div className="min-h-screen" style={{ backgroundColor: '#0f172a' }}>
+      {/* Header */}
+      <div className="border-b" style={{ borderColor: '#1e293b', backgroundColor: '#0f172a' }}>
+        <div className="max-w-7xl mx-auto px-6 py-6">
+          <div className="flex justify-between items-start">
+            <div>
+              <div className="flex items-center gap-3 mb-2">
+                <div className="text-purple-500 text-2xl">📚</div>
+                <span className="text-purple-500 text-sm font-semibold tracking-wide">TEACHER</span>
+              </div>
+              <h1 className="text-4xl font-bold text-white mb-2">Visitor Pre-Registration</h1>
+              <p className="text-gray-400">
+                Teacher <span className="text-white font-semibold">{user?.name || 'Teacher'}</span>
+              </p>
+            </div>
+            <button
+              onClick={logout}
+              className="bg-red-600 hover:bg-red-700 text-white font-semibold py-3 px-6 rounded-lg transition"
+            >
+              Logout
             </button>
           </div>
+        </div>
+      </div>
 
-          {showPreRegister && (
-            <form className="card form" onSubmit={handlePreRegister}>
-              <div className="info-box">
-                <p>Pre-register expected visitors or contractors to streamline gate check-in.</p>
-              </div>
+      {/* Main Content */}
+      <div className="max-w-7xl mx-auto px-6 py-8">
+        {message.text && (
+          <div className={`mb-6 p-4 rounded-lg border ${
+            message.type === 'success'
+              ? 'bg-green-900 border-green-700 text-green-200'
+              : 'bg-red-900 border-red-700 text-red-200'
+          }`}>
+            {message.text}
+          </div>
+        )}
 
-              <div className="form-group">
-                <label>Visitor Full Name *</label>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+          {/* Registration Form */}
+          <div className="bg-gray-900 border border-gray-800 rounded-xl p-8">
+            <h2 className="text-2xl font-bold text-white mb-6">Register New Visitor</h2>
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-2">Visitor Full Name *</label>
                 <input
                   type="text"
                   value={formData.fullName}
                   onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
-                  placeholder="e.g., John Smith"
+                  placeholder="Enter visitor name"
+                  className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500"
                   required
                 />
               </div>
 
-              <div className="form-group">
-                <label>Contact Phone Number *</label>
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-2">Phone Number *</label>
                 <input
                   type="tel"
                   value={formData.phone}
                   onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                  placeholder="e.g., +1-555-0100"
+                  placeholder="Enter phone number"
+                  className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500"
                   required
                 />
               </div>
 
-              <div className="form-group">
-                <label>Vehicle License Plate *</label>
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-2">Vehicle License Plate</label>
                 <input
                   type="text"
                   value={formData.vehiclePlate}
                   onChange={(e) => setFormData({ ...formData, vehiclePlate: e.target.value })}
-                  placeholder="e.g., ABC-1234"
-                  required
+                  placeholder="License plate (optional)"
+                  className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500"
                 />
               </div>
 
-              <div className="form-group">
-                <label>Purpose of Visit *</label>
-                <textarea
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-2">Purpose of Visit *</label>
+                <select
                   value={formData.purpose}
                   onChange={(e) => setFormData({ ...formData, purpose: e.target.value })}
-                  placeholder="e.g., Maintenance, Parent meeting, Delivery, etc."
+                  className="w-full px-4 py-2 bg-gray-800 border border-gray-700 text-white rounded-lg focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500"
                   required
+                >
+                  <option value="">Select purpose</option>
+                  <option value="Class Visitor">Class Visitor</option>
+                  <option value="Parent/Guardian">Parent/Guardian</option>
+                  <option value="Maintenance">Maintenance</option>
+                  <option value="Delivery">Delivery</option>
+                  <option value="Contractor">Contractor</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-2">Host Teacher</label>
+                <input
+                  type="text"
+                  value={formData.hostTeacher}
+                  disabled
+                  className="w-full px-4 py-2 bg-gray-700 border border-gray-600 text-gray-300 rounded-lg cursor-not-allowed"
                 />
               </div>
 
-              <button type="submit" className="btn-primary">
-                Generate QR & Pre-register
+              <button
+                type="submit"
+                className="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold py-3 px-6 rounded-lg flex items-center justify-center gap-2 transition transform hover:scale-105"
+              >
+                <span>✓</span> Register Visitor
               </button>
             </form>
-          )}
+          </div>
 
-          {isLoading ? (
-            <div className="loading">Loading registrations...</div>
-          ) : registrations.length === 0 ? (
-            <div className="empty-state">
-              <p>No pre-registered visitors yet.</p>
-              <p>Click "Pre-register Visitor" to get started.</p>
-            </div>
-          ) : (
-            <div className="card-list">
-              {registrations.map((reg) => (
-                <div key={reg.id} className="card">
-                  <div className="card-content">
-                    <h4>{reg.purpose}</h4>
-                    <div className="card-meta">
-                      <span>Teacher: {reg.hostTeacherName}</span>
-                      <span>Registered: {new Date(reg.createdAt).toLocaleDateString()}</span>
-                    </div>
-                    <div className="card-meta">
-                      <span className="qr-token">QR: {reg.qrToken.substring(0, 12)}...</span>
-                    </div>
+          {/* QR Token Display */}
+          {registeredQr && (
+            <div className="bg-gray-900 border border-gray-800 rounded-xl p-8">
+              <h2 className="text-2xl font-bold text-white mb-6">QR Token Generated</h2>
+              <div className="space-y-6">
+                <div className="bg-gray-800 border border-gray-700 rounded-lg p-6 text-center">
+                  <p className="text-gray-400 mb-4">Visitor Name</p>
+                  <p className="text-2xl font-bold text-white mb-6">{formData.fullName}</p>
+                  
+                  <p className="text-gray-400 mb-2 text-sm">Access QR Token</p>
+                  <div className="bg-white p-4 rounded-lg mb-4 inline-block">
+                    <p className="font-mono text-sm text-black break-all">{registeredQr}</p>
                   </div>
-                  <div className="card-actions">
-                    <button className="btn-secondary">View QR</button>
-                    <button className="btn-secondary">Download QR</button>
+
+                  <div className="flex gap-3 justify-center">
+                    <button
+                      onClick={copyQrToken}
+                      className="bg-purple-600 hover:bg-purple-700 text-white font-semibold py-2 px-4 rounded-lg transition flex-1"
+                    >
+                      📋 Copy Token
+                    </button>
+                    <button
+                      onClick={() => window.print()}
+                      className="bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-lg transition flex-1"
+                    >
+                      🖨️ Print
+                    </button>
                   </div>
                 </div>
-              ))}
+
+                <div className="bg-blue-900 border border-blue-700 rounded-lg p-4">
+                  <p className="text-blue-200 text-sm">
+                    <strong>ℹ️ Instructions:</strong> Share this QR token with your visitor. They can present it at the gate for quick check-in.
+                  </p>
+                </div>
+
+                <button
+                  onClick={() => {
+                    setRegisteredQr(null)
+                    setShowQr(false)
+                  }}
+                  className="w-full bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-lg transition"
+                >
+                  Register Another Visitor
+                </button>
+              </div>
             </div>
           )}
         </div>
-      </main>
+
+        {/* Footer Actions */}
+        <div className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-4">
+          <button
+            onClick={() => navigate('/dashboard')}
+            className="bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-lg transition"
+          >
+            Back to Dashboard
+          </button>
+          <button
+            onClick={() => navigate('/pre-registered')}
+            className="bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-lg transition"
+          >
+            View My Registrations
+          </button>
+          <button
+            onClick={() => navigate('/visitor-history')}
+            className="bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-lg transition"
+          >
+            Visitor History
+          </button>
+        </div>
+      </div>
     </div>
   )
 }
