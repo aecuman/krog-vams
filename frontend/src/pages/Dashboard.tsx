@@ -7,14 +7,23 @@ export const Dashboard = () => {
   const navigate = useNavigate()
   const { user, logout } = useAuth()
 
+  useEffect(() => {
+    // Auto-redirect to role-specific dashboard
+    if (user?.role === 'SystemAdmin') {
+      navigate('/system-admin', { replace: true })
+    } else if (user?.role === 'SchoolAdmin') {
+      navigate('/school-admin', { replace: true })
+    } else if (user?.role === 'Guard') {
+      navigate('/guard', { replace: true })
+    } else if (user?.role === 'Teacher') {
+      navigate('/teacher', { replace: true })
+    }
+  }, [user, navigate])
+
   const handleLogout = async () => {
     await logout()
     navigate('/login')
   }
-
-  useEffect(() => {
-    // This component will be expanded with actual dashboard features
-  }, [])
 
   return (
     <div className="dashboard-container">
