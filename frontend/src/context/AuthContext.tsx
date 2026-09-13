@@ -26,14 +26,6 @@ export interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
-// Mock user data - in production this would come from backend
-const mockUsers: Record<string, { name: string; role: UserRole; phone: string; twoFactorEnabled: boolean }> = {
-  'superadmin@krogvams.com': { name: 'KROG VAMS Superadmin', role: 'SystemAdmin', phone: '0000000000', twoFactorEnabled: true },
-  'admin@demo.school': { name: 'Demo School Admin', role: 'SchoolAdmin', phone: '0700000001', twoFactorEnabled: true },
-  'guard@demo.school': { name: 'Main Gate Guard', role: 'Guard', phone: '0700000002', twoFactorEnabled: false },
-  'teacher@demo.school': { name: 'Class Teacher', role: 'Teacher', phone: '0700000003', twoFactorEnabled: false },
-}
-
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<User | null>(null)
   const [isLoading, setIsLoading] = useState(true)
@@ -81,19 +73,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         if (!data.requiresMfa) {
           // Direct login without MFA
           localStorage.setItem('authToken', data.accessToken)
-          const mockUser = mockUsers[email.toLowerCase()]
-          if (mockUser) {
-            const userData: User = {
-              id: data.userId,
-              email,
-              name: mockUser.name,
-              role: mockUser.role,
-              phone: mockUser.phone,
-              twoFactorEnabled: mockUser.twoFactorEnabled,
-            }
-            localStorage.setItem('userData', JSON.stringify(userData))
-            setUser(userData)
+          const userData: User = {
+            id: data.userId,
+            email,
+            name: email.split('@')[0], // Fallback: use email prefix
+            role: data.role as UserRole, // Use role from backend
+            phone: '',
+            twoFactorEnabled: false,
           }
+          localStorage.setItem('userData', JSON.stringify(userData))
+          setUser(userData)
           return { requiresMfa: false, sessionId: '' }
         }
 
@@ -126,21 +115,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         const data = await response.json()
         localStorage.setItem('authToken', data.accessToken)
         
-        // Get email from session or use a placeholder
+        // Get email from session
         const email = sessionStorage.getItem('loginEmail') || ''
-        const mockUser = mockUsers[email.toLowerCase()]
-        if (mockUser) {
-          const userData: User = {
-            id: data.userId,
-            email,
-            name: mockUser.name,
-            role: mockUser.role,
-            phone: mockUser.phone,
-            twoFactorEnabled: mockUser.twoFactorEnabled,
-          }
-          localStorage.setItem('userData', JSON.stringify(userData))
-          setUser(userData)
+        const userData: User = {
+          id: data.userId,
+          email,
+          name: email.split('@')[0], // Fallback: use email prefix
+          role: data.role as UserRole, // Use role from backend
+          phone: '',
+          twoFactorEnabled: true,
         }
+        localStorage.setItem('userData', JSON.stringify(userData))
+        setUser(userData)
       } catch (err) {
         const message = err instanceof Error ? err.message : 'MFA verification failed'
         setError(message)

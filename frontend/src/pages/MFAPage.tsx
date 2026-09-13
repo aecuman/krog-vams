@@ -15,7 +15,7 @@ export const MFAPage = () => {
 
   const [code, setCode] = useState('')
   const [isLoading, setIsLoading] = useState(false)
-  const [codeInputs, setCodeInputs] = useState(['', '', '', '', '', ''])
+  const [codeInputs, setCodeInputs] = useState(['', '', '', '', ''])
   const [timeLeft, setTimeLeft] = useState(300) // 5 minutes
 
   const sessionId = (location.state as LocationState)?.sessionId
@@ -56,7 +56,7 @@ export const MFAPage = () => {
     setCodeInputs(newInputs)
 
     // Auto-focus next input
-    if (value && index < 5) {
+    if (value && index < 4) {
       const nextInput = document.querySelector(`input[data-index="${index + 1}"]`) as HTMLInputElement
       nextInput?.focus()
     }
@@ -73,9 +73,9 @@ export const MFAPage = () => {
     }
   }
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!sessionId || code.length !== 6) return
+  const handleSubmit = async (e?: FormEvent) => {
+    if (e) e.preventDefault()
+    if (!sessionId || code.length !== 5 || isLoading) return
 
     clearError()
     setIsLoading(true)
@@ -86,7 +86,7 @@ export const MFAPage = () => {
     } catch (err) {
       console.error('MFA verification error:', err)
       // Clear the code inputs on error
-      setCodeInputs(['', '', '', '', '', ''])
+      setCodeInputs(['', '', '', '', ''])
       setCode('')
       const firstInput = document.querySelector('input[data-index="0"]') as HTMLInputElement
       firstInput?.focus()
@@ -94,6 +94,29 @@ export const MFAPage = () => {
       setIsLoading(false)
     }
   }
+
+  // Auto-submit when all 5 digits are entered
+  useEffect(() => {
+    if (code.length === 5 && !isLoading && timeLeft > 0 && sessionId) {
+      const submitCode = async () => {
+        clearError()
+        setIsLoading(true)
+        try {
+          await verifyMfa(code, sessionId)
+          navigate('/dashboard')
+        } catch (err) {
+          console.error('MFA verification error:', err)
+          setCodeInputs(['', '', '', '', ''])
+          setCode('')
+          const firstInput = document.querySelector('input[data-index="0"]') as HTMLInputElement
+          firstInput?.focus()
+          setIsLoading(false)
+        }
+      }
+
+      submitCode()
+    }
+  }, [code, isLoading, timeLeft, sessionId, verifyMfa, navigate, clearError])
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60)
@@ -123,7 +146,7 @@ export const MFAPage = () => {
         <div className="mfa-form-section">
           <h2>Enter Verification Code</h2>
 
-          <form onSubmit={handleSubmit} className="mfa-form">
+          <form onSubmit={(e) => handleSubmit(e)} className="mfa-form">
 
             {/* Code Input */}
             <div className="code-input-group">
@@ -164,7 +187,7 @@ export const MFAPage = () => {
             <button
               type="submit"
               className="btn-primary"
-              disabled={isLoading || code.length !== 6 || timeLeft === 0}
+              disabled={isLoading || code.length !== 5 || timeLeft === 0}
             >
               <span>
                 {isLoading ? 'Verifying...' : 'Verify MFA Code'}

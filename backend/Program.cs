@@ -253,7 +253,7 @@ static class SeedData
 {
     public static string GenerateMfaCode()
     {
-        return Random.Shared.Next(100000, 999999).ToString();
+        return Random.Shared.Next(10000, 99999).ToString();
     }
 
     public static async Task InitializeAsync(VamsDbContext db, UserManager<ApplicationUser> userManager)
@@ -287,7 +287,8 @@ static class SeedData
                 PhoneNumber = "0000000000",
                 Active = true,
                 TwoFactorEnabled = true,
-                EmailConfirmed = true
+                EmailConfirmed = true,
+                MfaCode = "54321"
             };
             await userManager.CreateAsync(systemAdmin, defaultPassword);
         }
@@ -320,7 +321,8 @@ static class SeedData
             PhoneNumber = "0700000001",
             Active = true,
             TwoFactorEnabled = true,
-            EmailConfirmed = true
+            EmailConfirmed = true,
+            MfaCode = "23456"
         };
         await userManager.CreateAsync(admin, defaultPassword);
 
