@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react'
+import { type FormEvent, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import '../styles/theme.css'
@@ -22,8 +22,9 @@ export const LoginPage = () => {
     try {
       const result = await login(email, password)
       if (result.requiresMfa) {
+        // Store email for MFA page
+        sessionStorage.setItem('loginEmail', email)
         setSessionId(result.sessionId)
-        // MFA page will be navigated to via route protection
       } else {
         navigate('/dashboard')
       }
@@ -59,14 +60,14 @@ export const LoginPage = () => {
           <form onSubmit={handleSubmit} className="login-form">
             {/* Email Field */}
             <div className="form-group">
-              <label>Email Address or Employee ID</label>
+              <label>Email Address</label>
               <div className="input-wrapper">
                 <span className="input-icon">✉️</span>
                 <input
-                  type="text"
+                  type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="superadmin@krogvams.com or EMP-SYS-001"
+                  placeholder="e.g., superadmin@krogvams.com"
                   required
                   disabled={isLoading}
                 />
@@ -99,6 +100,17 @@ export const LoginPage = () => {
 
             {/* Error Message */}
             {error && <div className="error-message">{error}</div>}
+
+            {/* Demo Credentials */}
+            <div className="demo-credentials">
+              <p><strong>Demo Accounts:</strong></p>
+              <ul>
+                <li>System Admin: superadmin@krogvams.com (MFA: 123456)</li>
+                <li>School Admin: admin@demo.school (MFA: any code)</li>
+                <li>Guard: guard1@demo.school (MFA: 12345)</li>
+                <li>Teacher: teacher@demo.school (no MFA)</li>
+              </ul>
+            </div>
 
             {/* Submit Button */}
             <button
