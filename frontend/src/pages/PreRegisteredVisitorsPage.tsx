@@ -46,7 +46,7 @@ export default function PreRegisteredVisitorsPage() {
         const visitorsResponse = await fetch(`${apiUrl}/schools/${schoolId}/visitors`);
         if (visitorsResponse.ok) {
           const visitorsData = await visitorsResponse.json();
-          const visitorsMap = new Map(visitorsData.map((v: Visitor) => [v.id, v]));
+          const visitorsMap = new Map<string, Visitor>(visitorsData.map((v: Visitor) => [v.id, v]));
           setVisitors(visitorsMap);
         }
 

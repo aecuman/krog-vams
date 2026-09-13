@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, ReactNode, useCallback } from 'react'
+import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from 'react'
 
 export type UserRole = 'SystemAdmin' | 'SchoolAdmin' | 'Guard' | 'Teacher'
 
@@ -16,6 +16,7 @@ export interface AuthContextType {
   user: User | null
   isLoading: boolean
   isAuthenticated: boolean
+  schoolId?: string
   login: (email: string, password: string) => Promise<{ requiresMfa: boolean; sessionId: string }>
   verifyMfa: (code: string, sessionId: string) => Promise<void>
   logout: () => Promise<void>
@@ -151,17 +152,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const logout = useCallback(async () => {
     try {
-      const token = localStorage.getItem('authToken')
-      if (token) {
-        await fetch(`${API_BASE}/auth/logout`, {
-          method: 'POST',
-          headers: {
-            Authorization: `******
-          },
-        }).catch(() => {
-          // Ignore logout errors
-        })
-      }
+      // Logout is a no-op in demo mode
     } finally {
       localStorage.removeItem('authToken')
       localStorage.removeItem('userData')
@@ -169,7 +160,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setUser(null)
       setError(null)
     }
-  }, [API_BASE])
+  }, [])
 
   const clearError = useCallback(() => {
     setError(null)
@@ -179,6 +170,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     user,
     isLoading,
     isAuthenticated: !!user,
+    schoolId: user?.schoolId,
     login,
     verifyMfa,
     logout,

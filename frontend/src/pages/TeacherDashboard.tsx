@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 
@@ -14,7 +14,7 @@ export const TeacherDashboard = () => {
   })
   const [message, setMessage] = useState({ type: '', text: '' })
   const [registeredQr, setRegisteredQr] = useState<string | null>(null)
-  const [showQr, setShowQr] = useState(false)
+
 
   const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5062/api'
 
@@ -42,7 +42,6 @@ export const TeacherDashboard = () => {
       if (response.ok) {
         const result = await response.json()
         setRegisteredQr(result.qrToken)
-        setShowQr(true)
         setMessage({ type: 'success', text: `✓ Visitor "${formData.fullName}" pre-registered successfully!` })
         setFormData({ fullName: '', phone: '', vehiclePlate: '', purpose: '', hostTeacher: user?.name || '' })
         setTimeout(() => setMessage({ type: '', text: '' }), 3000)
@@ -215,7 +214,6 @@ export const TeacherDashboard = () => {
                 <button
                   onClick={() => {
                     setRegisteredQr(null)
-                    setShowQr(false)
                   }}
                   className="w-full bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 px-4 rounded-lg transition"
                 >
