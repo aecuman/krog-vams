@@ -115,3 +115,88 @@ This MVP supports school onboarding and the core visitor check-in/check-out life
 - School Admin screens (user management)
 - Guard screens (walk-in, QR check-in, badge check-out, logs)
 - Teacher screens (pre-registration)
+
+## Repository Layout
+
+- `/backend` - ASP.NET Core minimal API for VAMS.
+- `/frontend` - React + TypeScript web app for role-based operations.
+
+## Local Development
+
+### Backend (.NET)
+```bash
+cd /home/runner/work/krog-vams/krog-vams/backend
+dotnet restore
+dotnet run
+```
+
+Backend default API base URL:
+- `http://localhost:5062/api` (or the URL shown by `dotnet run`)
+
+### Frontend (React)
+```bash
+cd /home/runner/work/krog-vams/krog-vams/frontend
+cp .env.example .env
+npm install
+npm run dev
+```
+
+Frontend default URL:
+- `http://localhost:5173`
+
+Set API URL for frontend:
+- `VITE_API_BASE_URL=http://localhost:5062/api`
+
+## Implemented MVP API Endpoints
+
+### Auth
+- `POST /api/auth/login` - demo login with optional OTP (`123456`).
+
+### School & User Management
+- `GET /api/schools`
+- `POST /api/system-admin/schools`
+- `GET /api/schools/{schoolId}/users`
+- `POST /api/schools/{schoolId}/users`
+
+### Visitors & Visits
+- `GET /api/schools/{schoolId}/visitors`
+- `POST /api/visitors/pre-register`
+- `POST /api/visitors/walkin-checkin`
+- `POST /api/visits/qr-checkin`
+- `POST /api/visits/badge-checkout`
+- `GET /api/schools/{schoolId}/visits`
+
+### Activity Logs
+- `GET /api/schools/{schoolId}/activity-logs`
+
+## Deployment
+
+### Frontend to Firebase Hosting
+From repository root:
+```bash
+cd /home/runner/work/krog-vams/krog-vams/frontend
+npm install
+npm run build
+cd /home/runner/work/krog-vams/krog-vams
+firebase use <your-firebase-project-id>
+firebase deploy --only hosting
+```
+
+Files included:
+- `/firebase.json` configured to host `frontend/dist`
+- `/.firebaserc` placeholder project configuration
+
+### Backend to Azure
+#### Option A: App Service (code deploy)
+```bash
+cd /home/runner/work/krog-vams/krog-vams/backend
+dotnet publish -c Release
+```
+Deploy published output to Azure App Service.
+
+#### Option B: Container deploy (App Service / Container Apps)
+```bash
+cd /home/runner/work/krog-vams/krog-vams/backend
+docker build -t krog-vams-backend .
+```
+Use `/backend/Dockerfile` and push the image to Azure Container Registry, then deploy.
