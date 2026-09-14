@@ -1,0 +1,6 @@
+{
+  "name": "KROG VAMS",
+  "description": "Multi-tenant SaaS Visitor and Access Management System with centralized MFA authentication, institution onboarding, visitor management, child pickup authorization, and emergency lockdown controls.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

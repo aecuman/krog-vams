@@ -1,0 +1,64 @@
+<svg viewBox="0 0 400 480" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">
+  <!-- Shield Outline -->
+  <defs>
+    <linearGradient id="shieldGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#001F4D;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#003A7A;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  
+  <!-- Shield Background -->
+  <path d="M 200 50 L 300 100 L 300 240 Q 300 320 200 380 Q 100 320 100 240 L 100 100 Z" 
+        fill="url(#shieldGradient)" stroke="#808080" stroke-width="6"/>
+  <path d="M 200 50 L 300 100 L 300 240 Q 300 320 200 380 Q 100 320 100 240 L 100 100 Z" 
+        fill="none" stroke="#FFFFFF" stroke-width="2"/>
+  
+  <!-- Center vertical line in shield -->
+  <line x1="200" y1="50" x2="200" y2="380" stroke="#FFFFFF" stroke-width="2" opacity="0.6"/>
+  
+  <!-- Left Tool (Ladder/Scaler) -->
+  <g transform="translate(70, 100) rotate(-35)">
+    <!-- Handle -->
+    <rect x="-8" y="-40" width="16" height="80" fill="#505050" stroke="#303030" stroke-width="1" rx="4"/>
+    <!-- Rungs -->
+    <rect x="-20" y="-30" width="40" height="8" fill="#505050" stroke="#303030" stroke-width="1" rx="2"/>
+    <rect x="-20" y="-10" width="40" height="8" fill="#505050" stroke="#303030" stroke-width="1" rx="2"/>
+    <rect x="-20" y="10" width="40" height="8" fill="#505050" stroke="#303030" stroke-width="1" rx="2"/>
+  </g>
+  
+  <!-- Right Tool (Ladder/Scaler) -->
+  <g transform="translate(330, 100) rotate(35)">
+    <!-- Handle -->
+    <rect x="-8" y="-40" width="16" height="80" fill="#505050" stroke="#303030" stroke-width="1" rx="4"/>
+    <!-- Rungs -->
+    <rect x="-20" y="-30" width="40" height="8" fill="#505050" stroke="#303030" stroke-width="1" rx="2"/>
+    <rect x="-20" y="-10" width="40" height="8" fill="#505050" stroke="#303030" stroke-width="1" rx="2"/>
+    <rect x="-20" y="10" width="40" height="8" fill="#505050" stroke="#303030" stroke-width="1" rx="2"/>
+  </g>
+  
+  <!-- Bottom Left Tool (Crossed Symbol) -->
+  <g transform="translate(85, 310) rotate(-45)">
+    <rect x="-20" y="-4" width="40" height="8" fill="#505050" stroke="#303030" stroke-width="1" rx="2"/>
+  </g>
+  
+  <!-- Bottom Right Tool (Crossed Symbol) -->
+  <g transform="translate(315, 310) rotate(45)">
+    <rect x="-20" y="-4" width="40" height="8" fill="#505050" stroke="#303030" stroke-width="1" rx="2"/>
+  </g>
+  
+  <!-- Text Banner Background -->
+  <rect x="40" y="340" width="320" height="90" fill="#001F4D" stroke="#FFFFFF" stroke-width="2" rx="4"/>
+  
+  <!-- Top Border Accent (Yellow) -->
+  <rect x="40" y="340" width="320" height="4" fill="#FDB913"/>
+  
+  <!-- Main Text: KROG SECURITY LTD -->
+  <text x="200" y="375" font-family="Arial, sans-serif" font-size="28" font-weight="bold" text-anchor="middle" fill="#FFFFFF" letter-spacing="2">
+    KROG SECURITY LTD
+  </text>
+  
+  <!-- Tagline: YOUR SAFETY PARTNER -->
+  <text x="200" y="405" font-family="Arial, sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#FFFFFF" letter-spacing="1">
+    YOUR SAFETY PARTNER
+  </text>
+</svg>
