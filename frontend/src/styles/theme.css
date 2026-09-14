@@ -687,6 +687,20 @@ label {
   margin-bottom: var(--spacing-md);
 }
 
+/* ===== PROTECTED LAYOUT ===== */
+.protected-layout {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background-color: var(--bg-primary);
+}
+
+.protected-layout-content {
+  flex: 1;
+  background-color: var(--bg-primary);
+  overflow-y: auto;
+}
+
 .info-display-label {
   font-size: var(--font-size-xs);
   color: var(--color-text-secondary);

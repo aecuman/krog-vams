@@ -101,8 +101,8 @@ export const LoginPage = () => {
             {/* Error Message */}
             {error && <div className="error-message">{error}</div>}
 
-            {/* Demo Credentials */}
-            <div className="demo-credentials">
+            
+            {/* <div className="demo-credentials">
               <p><strong>Demo Accounts:</strong></p>
               <ul>
                 <li>System Admin: superadmin@krogvams.com (MFA: 123456)</li>
@@ -111,7 +111,7 @@ export const LoginPage = () => {
                 <li>Teacher: teacher@demo.school (no MFA)</li>
               </ul>
             </div>
-
+ */}
             {/* Submit Button */}
             <button
               type="submit"

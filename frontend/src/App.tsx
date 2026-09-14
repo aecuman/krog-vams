@@ -14,6 +14,7 @@ import PreRegisteredVisitorsPage from './pages/PreRegisteredVisitorsPage'
 import VisitorHistoryPage from './pages/VisitorHistoryPage'
 import { RoleBasedRoute } from './components/RoleBasedRoute'
 import { ProtectedRoute } from './components/ProtectedRoute'
+import { ProtectedLayout } from './components/ProtectedLayout'
 import './styles/theme.css'
 import './App.css'
 
@@ -30,7 +31,9 @@ function App() {
             path="/dashboard"
             element={
               <ProtectedRoute>
-                <Dashboard />
+                <ProtectedLayout>
+                  <Dashboard />
+                </ProtectedLayout>
               </ProtectedRoute>
             }
           />
@@ -39,7 +42,9 @@ function App() {
             path="/system-admin"
             element={
               <RoleBasedRoute requiredRole="SystemAdmin">
-                <SystemAdminDashboard />
+                <ProtectedLayout>
+                  <SystemAdminDashboard />
+                </ProtectedLayout>
               </RoleBasedRoute>
             }
           />
@@ -48,7 +53,9 @@ function App() {
             path="/school-admin"
             element={
               <RoleBasedRoute requiredRole="SchoolAdmin">
-                <SchoolAdminDashboard />
+                <ProtectedLayout>
+                  <SchoolAdminDashboard />
+                </ProtectedLayout>
               </RoleBasedRoute>
             }
           />
@@ -57,7 +64,9 @@ function App() {
             path="/guard"
             element={
               <RoleBasedRoute requiredRole="Guard">
-                <GuardDashboard />
+                <ProtectedLayout>
+                  <GuardDashboard />
+                </ProtectedLayout>
               </RoleBasedRoute>
             }
           />
@@ -66,7 +75,9 @@ function App() {
             path="/teacher"
             element={
               <RoleBasedRoute requiredRole="Teacher">
-                <TeacherDashboard />
+                <ProtectedLayout>
+                  <TeacherDashboard />
+                </ProtectedLayout>
               </RoleBasedRoute>
             }
           />
@@ -76,7 +87,9 @@ function App() {
             path="/activity-logs"
             element={
               <ProtectedRoute>
-                <ActivityLogsPage />
+                <ProtectedLayout>
+                  <ActivityLogsPage />
+                </ProtectedLayout>
               </ProtectedRoute>
             }
           />
@@ -85,7 +98,9 @@ function App() {
             path="/school-profile"
             element={
               <ProtectedRoute>
-                <SchoolProfilePage />
+                <ProtectedLayout>
+                  <SchoolProfilePage />
+                </ProtectedLayout>
               </ProtectedRoute>
             }
           />
@@ -94,7 +109,9 @@ function App() {
             path="/user-management"
             element={
               <ProtectedRoute>
-                <UserManagementPage />
+                <ProtectedLayout>
+                  <UserManagementPage />
+                </ProtectedLayout>
               </ProtectedRoute>
             }
           />
@@ -103,7 +120,9 @@ function App() {
             path="/pre-registered"
             element={
               <ProtectedRoute>
-                <PreRegisteredVisitorsPage />
+                <ProtectedLayout>
+                  <PreRegisteredVisitorsPage />
+                </ProtectedLayout>
               </ProtectedRoute>
             }
           />
@@ -112,7 +131,9 @@ function App() {
             path="/visitor-history"
             element={
               <ProtectedRoute>
-                <VisitorHistoryPage />
+                <ProtectedLayout>
+                  <VisitorHistoryPage />
+                </ProtectedLayout>
               </ProtectedRoute>
             }
           />
