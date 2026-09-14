@@ -8,9 +8,9 @@ interface LogoProps {
 
 export const Logo: React.FC<LogoProps> = ({ variant = 'full', size = 'md', className = '' }) => {
   const sizeMap = {
-    sm: { icon: 24, text: 14 },
-    md: { icon: 32, text: 18 },
-    lg: { icon: 48, text: 24 },
+    sm: { width: 28, height: 28 },
+    md: { width: 40, height: 40 },
+    lg: { width: 64, height: 64 },
   };
 
   const currentSize = sizeMap[size];
@@ -18,52 +18,32 @@ export const Logo: React.FC<LogoProps> = ({ variant = 'full', size = 'md', class
   if (variant === 'icon') {
     return (
       <div className={`flex items-center justify-center ${className}`}>
-        <div
-          style={{
-            width: currentSize.icon,
-            height: currentSize.icon,
-            background: 'linear-gradient(135deg, #001F4D 0%, #003A7A 100%)',
-            borderRadius: '8px',
-            border: '2px solid #FFFFFF',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: '#FDB913',
-            fontWeight: 'bold',
-            fontSize: `${currentSize.icon * 0.6}px`,
-          }}
-        >
-          KV
-        </div>
+        <img 
+          src="/assets/logos/krog-logo-icon.svg" 
+          alt="KROG Security" 
+          width={currentSize.width}
+          height={currentSize.height}
+          style={{ display: 'block' }}
+        />
       </div>
     );
   }
 
   if (variant === 'horizontal') {
     return (
-      <div className={`flex items-center gap-2 ${className}`}>
-        <div
-          style={{
-            width: currentSize.icon,
-            height: currentSize.icon,
-            background: 'linear-gradient(135deg, #001F4D 0%, #003A7A 100%)',
-            borderRadius: '6px',
-            border: '2px solid #FFFFFF',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: '#FDB913',
-            fontWeight: 'bold',
-            fontSize: `${currentSize.icon * 0.5}px`,
-          }}
-        >
-          KV
-        </div>
+      <div className={`flex items-center gap-3 ${className}`}>
+        <img 
+          src="/assets/logos/krog-logo-icon.svg" 
+          alt="KROG Security" 
+          width={currentSize.width}
+          height={currentSize.height}
+          style={{ display: 'block' }}
+        />
         <div>
-          <div style={{ fontSize: `${currentSize.text}px`, fontWeight: 'bold', color: '#001F4D' }}>
+          <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: '#FFFFFF', lineHeight: 1.2 }}>
             KROG
           </div>
-          <div style={{ fontSize: `${currentSize.text * 0.6}px`, color: '#FDB913', letterSpacing: '2px' }}>
+          <div style={{ fontSize: '0.65rem', color: '#FDB913', letterSpacing: '0.05em', fontWeight: 600 }}>
             SECURITY LTD
           </div>
         </div>
@@ -71,35 +51,16 @@ export const Logo: React.FC<LogoProps> = ({ variant = 'full', size = 'md', class
     );
   }
 
-  // Full logo with shield
+  // Full logo with text below
   return (
-    <div className={`flex flex-col items-center justify-center gap-2 ${className}`}>
-      <div
-        style={{
-          width: currentSize.icon * 1.5,
-          height: currentSize.icon * 1.5,
-          background: 'linear-gradient(135deg, #001F4D 0%, #003A7A 100%)',
-          borderRadius: '12px',
-          border: '3px solid #FFFFFF',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: '#FDB913',
-          fontWeight: 'bold',
-          fontSize: `${currentSize.icon}px`,
-          position: 'relative',
-        }}
-      >
-        🛡️
-      </div>
-      <div style={{ textAlign: 'center' }}>
-        <div style={{ fontSize: `${currentSize.text}px`, fontWeight: 'bold', color: '#001F4D' }}>
-          KROG SECURITY
-        </div>
-        <div style={{ fontSize: `${currentSize.text * 0.5}px`, color: '#FDB913', letterSpacing: '1px' }}>
-          Your Safety Partner
-        </div>
-      </div>
+    <div className={`flex flex-col items-center justify-center gap-3 ${className}`}>
+      <img 
+        src="/assets/logos/krog-logo-full.svg" 
+        alt="KROG Security LTD" 
+        width={currentSize.width * 2}
+        height={currentSize.height * 2}
+        style={{ display: 'block' }}
+      />
     </div>
   );
 };

@@ -1,0 +1,18 @@
+<svg viewBox="0 0 200 240" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">
+  <!-- Shield Only for Icon -->
+  <defs>
+    <linearGradient id="shieldGradientIcon" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#001F4D;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#003A7A;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  
+  <!-- Shield Background -->
+  <path d="M 100 25 L 165 55 L 165 120 Q 165 165 100 195 Q 35 165 35 120 L 35 55 Z" 
+        fill="url(#shieldGradientIcon)" stroke="#808080" stroke-width="3"/>
+  <path d="M 100 25 L 165 55 L 165 120 Q 165 165 100 195 Q 35 165 35 120 L 35 55 Z" 
+        fill="none" stroke="#FFFFFF" stroke-width="1.5"/>
+  
+  <!-- Center vertical line in shield -->
+  <line x1="100" y1="25" x2="100" y2="195" stroke="#FFFFFF" stroke-width="1.5" opacity="0.6"/>
+</svg>
