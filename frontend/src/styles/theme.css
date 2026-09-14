@@ -1,26 +1,28 @@
-/* Dark Theme for KROG VAMS */
+/* KROG Security LTD - Brand Theme */
 
 :root {
-  /* Colors */
-  --color-primary: #7c3aed; /* Purple */
-  --color-primary-dark: #6d28d9;
-  --color-primary-light: #a78bfa;
-  --color-secondary: #3b82f6; /* Blue */
-  --color-secondary-dark: #1d4ed8;
-  --color-background: #0f172a; /* Dark Navy */
-  --color-background-light: #1e293b;
-  --color-background-lighter: #334155;
-  --color-text: #f1f5f9;
-  --color-text-secondary: #cbd5e1;
-  --color-text-muted: #94a3b8;
-  --color-border: #475569;
-  --color-border-light: #64748b;
-  --color-error: #ef4444;
-  --color-error-bg: #7f1d1d;
-  --color-success: #22c55e;
-  --color-success-bg: #14532d;
-  --color-warning: #f59e0b;
-  --color-warning-bg: #78350f;
+  /* KROG Security Brand Colors */
+  --color-primary: #001F4D; /* Navy Blue */
+  --color-primary-dark: #000E24;
+  --color-primary-light: #003A7A;
+  --color-secondary: #FFFFFF; /* White */
+  --color-secondary-dark: #F5F5F5;
+  --color-accent: #FDB913; /* Yellow Gold */
+  --color-accent-dark: #E6A900;
+  --color-background: #001F4D; /* Navy base */
+  --color-background-light: #002966;
+  --color-background-lighter: #003A7A;
+  --color-text: #FFFFFF;
+  --color-text-secondary: #E8E8E8;
+  --color-text-muted: #B0B0B0;
+  --color-border: #004499;
+  --color-border-light: #0055BB;
+  --color-error: #DC2626;
+  --color-error-bg: #7F1D1D;
+  --color-success: #10B981;
+  --color-success-bg: #064E3B;
+  --color-warning: #F59E0B;
+  --color-warning-bg: #78350F;
 
   /* Spacing */
   --spacing-xs: 0.25rem;
@@ -144,7 +146,7 @@ button:disabled {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-secondary) 100%);
+  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-light) 100%);
   color: white;
   padding: var(--spacing-md) var(--spacing-lg);
   display: flex;
@@ -197,14 +199,14 @@ button:disabled {
 }
 
 .btn-login {
-  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-secondary) 100%);
+  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-light) 100%);
   color: white;
   border: none;
 }
 
 .btn-login:hover:not(:disabled) {
   transform: translateY(-1px);
-  box-shadow: var(--shadow-md);
+  box-shadow: 0 0 12px rgba(253, 185, 19, 0.3);
 }
 
 /* Alert/Danger Button */
@@ -345,7 +347,7 @@ label {
 }
 
 .card:hover {
-  border-color: var(--color-primary);
+  border-color: var(--color-accent);
   box-shadow: var(--shadow-lg);
 }
 
@@ -392,9 +394,9 @@ label {
 }
 
 .badge-primary {
-  background-color: rgba(124, 58, 237, 0.2);
-  color: var(--color-primary-light);
-  border: 1px solid var(--color-primary);
+  background-color: rgba(253, 185, 19, 0.2);
+  color: var(--color-accent);
+  border: 1px solid var(--color-accent);
 }
 
 .badge-success {
@@ -485,14 +487,14 @@ label {
 }
 
 .tab-button.active {
-  border-bottom-color: var(--color-primary);
-  color: var(--color-primary);
+  border-bottom-color: var(--color-accent);
+  color: var(--color-accent);
 }
 
 /* Role Header */
 .role-header {
-  background: rgba(30, 41, 59, 0.9);
-  border: 1px solid var(--color-border);
+  background: linear-gradient(90deg, #001F4D 0%, #002966 100%);
+  border: 2px solid #FDB913;
   border-radius: var(--radius-lg);
   padding: var(--spacing-lg) var(--spacing-xl);
   margin-bottom: var(--spacing-lg);
@@ -501,6 +503,7 @@ label {
   align-items: center;
   gap: var(--spacing-lg);
   flex-wrap: wrap;
+  box-shadow: 0 4px 12px rgba(0, 31, 77, 0.3);
 }
 
 .role-header-left {
@@ -517,6 +520,7 @@ label {
 .role-header-content h2 {
   margin: 0 0 var(--spacing-xs) 0;
   font-size: var(--font-size-xl);
+  color: #FFFFFF;
 }
 
 .role-header-content p {
@@ -596,7 +600,7 @@ label {
 }
 
 .card-action:hover {
-  border-color: var(--color-primary);
+  border-color: var(--color-accent);
   box-shadow: var(--shadow-lg);
   transform: translateY(-4px);
   background: rgba(30, 41, 59, 0.95);
