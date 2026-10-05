@@ -55,7 +55,7 @@ function AppContent() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] text-gray-200 flex flex-col font-sans antialiased selection:bg-indigo-600 selection:text-white">
+    <div className="w-full min-h-screen bg-[#0a0a0a] text-gray-200 flex flex-col font-sans antialiased selection:bg-indigo-600 selection:text-white">
       {/* Global Header */}
       <Header onOpenLockdownAuthModal={() => setShowAdminLockdownModal(true)} />
 
@@ -63,20 +63,20 @@ function AppContent() {
       <LockdownOverlay />
 
       {/* Main Engine Router based on Authenticated Role */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {['SuperSystemAdmin', 'PlatformAdmin', 'Finance', 'CustomerSupport'].includes(user.role) && (
-          <PlatformEngine />
-        )}
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        {user.role === 'SystemAdmin' && <PlatformEngine />}
 
-        {['SuperSchoolAdmin', 'SchoolAdmin'].includes(user.role) && <SchoolAdminEngine />}
-
-        {user.role === 'Receptionist' && <ReceptionistEngine />}
+        {user.role === 'SchoolAdmin' && <SchoolAdminEngine />}
 
         {user.role === 'Guard' && <GuardEngine />}
 
         {user.role === 'Teacher' && <TeacherEngine />}
 
-        {user.role === 'Parent' && <ParentEngine />}
+        {!['SystemAdmin', 'SchoolAdmin', 'Guard', 'Teacher'].includes(user.role) && (
+          <div className="text-center py-12 text-gray-400">
+            <p>No dashboard configured for role: {user.role}</p>
+          </div>
+        )}
       </main>
 
       {/* Elegant Dark Footer */}

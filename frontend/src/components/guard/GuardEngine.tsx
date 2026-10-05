@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
 import { Visitor, VisitorType } from '../../types';
+import * as apiClient from '../../lib/api-client';
 import { QRScannerModal } from '../common/QRScannerModal';
 import {
   QrCode,
@@ -17,6 +18,7 @@ import {
   Camera,
   Smartphone,
   ChevronRight,
+  UserCheck,
   Shield,
   RefreshCw,
 } from 'lucide-react';
@@ -53,18 +55,15 @@ export const GuardEngine: React.FC = () => {
   };
 
   const fetchData = async () => {
-    if (!token) return;
+    if (!token || !user?.schoolId) return;
     setLoading(true);
     try {
-      const res = await fetch('/api/v1/visitors', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setVisitors(data.visitors || []);
+      const result = await apiClient.getVisitors(user.schoolId, token);
+      if (result.ok && result.data) {
+        setVisitors(result.data);
       }
     } catch (err) {
-      console.error(err);
+      console.error('Error fetching visitors:', err);
     } finally {
       setLoading(false);
     }
@@ -82,68 +81,92 @@ export const GuardEngine: React.FC = () => {
     };
   }, [socket]);
 
-  const handleScanSuccess = async (passkey: string) => {
+  const handleScanSuccess = async (scannedCode: string) => {
     setShowScanner(false);
+    if (!token || !user?.schoolId) {
+      showToast('Error: No authentication or school ID');
+      return;
+    }
+
     try {
       if (scannerMode === 'gate_entry') {
-        const res = await fetch('/api/v1/visitors/gate-scan', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ qr_passkey: passkey }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error);
-
-        showToast(`Pass Validated! Visitor ${data.visitor.visitor_name} admitted to Reception.`);
+        // QR Check-in at gate entry
+        const result = await apiClient.qrCheckIn(user.schoolId, scannedCode, token);
+        if (result.ok && result.data) {
+          showToast(`✓ Entry: ${result.data.visitorName} entered at ${new Date(result.data.entryTime).toLocaleTimeString()}`);
+        } else {
+          showToast(`Error: ${result.error || 'Check-in failed'}`);
+        }
       } else {
-        // Checkout verification
-        const res = await fetch('/api/v1/visitors/checkout', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({
-            qr_passkey_or_badge: passkey,
-            checkout_guard_notes: 'Inspected vehicle & tools. Checked out safely.',
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error);
-
-        showToast(`Checkout verified for ${data.visitor.visitor_name}! Gate opened.`);
+        // Badge Check-out at gate exit
+        const result = await apiClient.badgeCheckout({ badgeCode: scannedCode }, token);
+        if (result.ok && result.data) {
+          const exitTime = new Date(result.data.checkedOutAt).toLocaleTimeString();
+          showToast(`✓ Exit: Badge ${result.data.badgeCode} checked out at ${exitTime}`);
+        } else {
+          showToast(`Error: ${result.error || 'Check-out failed'}`);
+        }
       }
       fetchData();
     } catch (err: any) {
-      alert(`SCAN ERROR: ${err.message}`);
+      showToast(`Error: ${err.message}`);
     }
   };
 
   const handleWalkinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      const res = await fetch('/api/v1/visitors/walk-in', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          ...walkinForm,
-          items_brought_in: walkinForm.declared_equipment ? [walkinForm.declared_equipment] : [],
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
+    
+    console.log('[handleWalkinSubmit] Function called!');
+    console.log('[walkinForm STATE]', JSON.stringify(walkinForm, null, 2));
+    
+    if (!token || !user?.schoolId) {
+      showToast('Error: No authentication or school ID');
+      return;
+    }
 
-      setShowWalkinModal(false);
-      showToast(`Walk-in '${data.visitor.visitor_name}' registered and dispatched to Reception.`);
-      fetchData();
-      setWalkinForm({
-        visitor_name: '',
-        phone_number: '',
-        govt_id: '',
-        visitor_type: 'Contractor',
-        purpose: '',
-        vehicle_plate: '',
-        declared_equipment: '',
+    try {
+      // Debug: Log form state at submission time
+      console.log('[FORM STATE AT SUBMIT]', {
+        visitor_name: walkinForm.visitor_name,
+        phone_number: walkinForm.phone_number,
+        purpose: walkinForm.purpose,
+        vehicle_plate: walkinForm.vehicle_plate,
       });
+
+      const requestPayload = {
+        fullName: walkinForm.visitor_name,
+        contactPhoneNumber: walkinForm.phone_number,
+        purpose: walkinForm.purpose,
+        vehicleLicensePlate: walkinForm.vehicle_plate,
+        schoolId: user.schoolId,
+      };
+
+      console.log('[REQUEST PAYLOAD BEFORE API CALL]', JSON.stringify(requestPayload, null, 2));
+
+      const result = await apiClient.walkInCheckIn(
+        requestPayload,
+        token
+      );
+
+      if (result.ok && result.data) {
+        setShowWalkinModal(false);
+        showToast(`✓ Walk-in '${result.data.fullName}' registered and admitted.`);
+        fetchData();
+        // Reset form
+        setWalkinForm({
+          visitor_name: '',
+          phone_number: '',
+          govt_id: '',
+          visitor_type: 'Contractor' as VisitorType,
+          purpose: '',
+          vehicle_plate: '',
+          declared_equipment: '',
+        });
+      } else {
+        showToast(`Error: ${result.error || 'Walk-in registration failed'}`);
+      }
     } catch (err: any) {
-      alert(err.message);
+      showToast(`Error: ${err.message}`);
     }
   };
 
@@ -157,11 +180,13 @@ export const GuardEngine: React.FC = () => {
     }
   };
 
-  const samplePasskeys = visitors.map((v) => ({
-    passkey: v.qr_passkey,
-    label: `${v.visitor_name} (${v.status})`,
-    type: v.visitor_type,
-  }));
+  const samplePasskeys = visitors
+    .filter(v => v.status === 'Checked-In' && (scannerMode === 'gate_entry' ? v.qr_passkey : v.badge_code))
+    .map((v) => ({
+      passkey: scannerMode === 'gate_entry' ? v.qr_passkey! : v.badge_code!,
+      label: `${v.visitor_name} (${v.visitor_type})`,
+      type: v.visitor_type,
+    }));
 
   return (
     <div className="min-h-[calc(100vh-4rem)] bg-[#0a0a0a] text-gray-200 pb-20">
@@ -197,6 +222,25 @@ export const GuardEngine: React.FC = () => {
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
+        </div>
+      </div>
+
+      {/* Active Visitors Summary Card */}
+      <div className="max-w-md mx-auto px-4 pt-2 pb-2">
+        <div className="bg-gradient-to-br from-emerald-950/40 to-emerald-900/20 border border-emerald-700/50 rounded-2xl p-4 flex items-center justify-between">
+          <div className="flex items-center space-x-3">
+            <div className="w-10 h-10 rounded-lg bg-emerald-500/20 flex items-center justify-center border border-emerald-500/40">
+              <UserCheck className="w-5 h-5 text-emerald-400" />
+            </div>
+            <div>
+              <div className="text-xs font-semibold text-emerald-300 uppercase tracking-wider">Active Gate Visitors</div>
+              <div className="text-2xl font-black text-emerald-100">{visitors.filter(v => v.status === 'Checked-In').length}</div>
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-[10px] text-emerald-400 font-medium">Total</div>
+            <div className="text-xl font-bold text-emerald-200">{visitors.length}</div>
+          </div>
         </div>
       </div>
 

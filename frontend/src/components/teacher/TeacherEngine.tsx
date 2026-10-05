@@ -16,6 +16,8 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5225';
+
 export const TeacherEngine: React.FC = () => {
   const { user, token } = useAuth();
   const { socket, lockdown } = useSocket();
@@ -48,9 +50,9 @@ export const TeacherEngine: React.FC = () => {
     setLoading(true);
     try {
       const [stRes, attRes, vRes] = await Promise.all([
-        fetch('/api/v1/users/students/list', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('/api/v1/attendance/history', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('/api/v1/visitors', { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${API_BASE_URL}/api/v1/users/students/list`, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${API_BASE_URL}/api/v1/attendance/history`, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${API_BASE_URL}/api/v1/visitors`, { headers: { Authorization: `Bearer ${token}` } }),
       ]);
 
       if (stRes.ok) {
@@ -95,7 +97,7 @@ export const TeacherEngine: React.FC = () => {
     e.preventDefault();
     setAlertError(null);
     try {
-      const res = await fetch('/api/v1/attendance/pickup-verify', {
+      const res = await fetch(`${API_BASE_URL}/api/v1/attendance/pickup-verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -122,7 +124,7 @@ export const TeacherEngine: React.FC = () => {
     e.preventDefault();
     setAlertError(null);
     try {
-      const res = await fetch('/api/v1/attendance/drop-off', {
+      const res = await fetch(`${API_BASE_URL}/api/v1/attendance/drop-off`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({

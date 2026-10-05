@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
 import { User, Student, Visitor, AuditLog, RoleType } from '../../types';
+import * as apiClient from '../../lib/api-client';
 import {
   Users,
   GraduationCap,
@@ -19,6 +20,8 @@ import {
   Clock,
   Building2,
 } from 'lucide-react';
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5225';
 
 export const SchoolAdminEngine: React.FC = () => {
   const { user, token } = useAuth();
@@ -80,28 +83,83 @@ export const SchoolAdminEngine: React.FC = () => {
     if (!token) return;
     setLoading(true);
     try {
+      // Extract schoolId from JWT token
+      let schoolId = user?.schoolId || user?.institution_id || '';
+      if (!schoolId && token) {
+        try {
+          const parts = token.split('.');
+          if (parts.length === 3) {
+            const decoded = JSON.parse(atob(parts[1]));
+            schoolId = decoded.schoolId || '';
+          }
+        } catch (err) {
+          console.error('Failed to decode token:', err);
+        }
+      }
+
+      if (!schoolId) {
+        console.warn('No school ID available for fetching staff data');
+        setLoading(false);
+        return;
+      }
+
       const [usersRes, studentsRes, visitorsRes, auditRes] = await Promise.all([
-        fetch('/api/v1/users', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('/api/v1/users/students/list', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('/api/v1/visitors', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('/api/v1/audit', { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`http://localhost:5225/api/schools/${schoolId}/users`, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch('http://localhost:5225/api/v1/users/students/list', { headers: { Authorization: `Bearer ${token}` } }).catch(() => ({ ok: false })),
+        fetch(`http://localhost:5225/api/schools/${schoolId}/visitors`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => ({ ok: false })),
+        fetch('http://localhost:5225/api/v1/audit', { headers: { Authorization: `Bearer ${token}` } }).catch(() => ({ ok: false })),
       ]);
 
       if (usersRes.ok) {
-        const d = await usersRes.json();
-        setStaffList(d.users || []);
+        try {
+          const d = await usersRes.json();
+          const rawUsers = Array.isArray(d) ? d : d.users || [];
+          
+          // Map backend format to frontend format
+          const roleMap = { 0: 'SystemAdmin', 1: 'SchoolAdmin', 2: 'Guard', 3: 'Teacher' };
+          const mappedUsers = rawUsers.map((user: any) => ({
+            id: user.id,
+            institution_id: user.schoolId,
+            role: (roleMap[user.role as keyof typeof roleMap] || 'Teacher') as any,
+            sub_role: null,
+            full_name: user.fullName,
+            email: user.email,
+            phone_number: user.phoneNumber || '',
+            password_hash: user.passwordHash || '',
+            govt_id_encrypted: user.phoneNumberField || '',
+            profile_photo_url: '',
+            mfa_enabled: user.twoFactorEnabled || false,
+            mfa_method: (user.twoFactorEnabled ? 'EMAIL' : 'SMS') as any
+          }));
+          
+          setStaffList(mappedUsers);
+        } catch (err) {
+          console.error('Error parsing users response:', err);
+        }
       }
       if (studentsRes.ok) {
-        const sd = await studentsRes.json();
-        setStudentsList(sd.students || []);
+        try {
+          const sd = await studentsRes.json();
+          setStudentsList(sd.students || []);
+        } catch (err) {
+          console.error('Error parsing students:', err);
+        }
       }
       if (visitorsRes.ok) {
-        const vd = await visitorsRes.json();
-        setVisitorsList(vd.visitors || []);
+        try {
+          const vd = await visitorsRes.json();
+          setVisitorsList(vd.visitors || []);
+        } catch (err) {
+          console.error('Error parsing visitors:', err);
+        }
       }
       if (auditRes.ok) {
-        const ad = await auditRes.json();
-        setAuditLogs(ad.logs || []);
+        try {
+          const ad = await auditRes.json();
+          setAuditLogs(ad.logs || []);
+        } catch (err) {
+          console.error('Error parsing audit logs:', err);
+        }
       }
     } catch (err) {
       console.error(err);
@@ -117,23 +175,47 @@ export const SchoolAdminEngine: React.FC = () => {
   const handleEnrolStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch('/api/v1/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify(staffForm),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to enrol staff');
+      // Map form data to API contract
+      const apiRequest = {
+        role: staffForm.role,
+        name: staffForm.full_name,
+        email: staffForm.email,
+        phone: staffForm.phone_number,
+        twoFactorEnabled: staffForm.mfa_method === 'EMAIL' // Enable MFA if email method selected
+      };
+
+      // Extract schoolId from JWT token
+      let schoolId = user?.schoolId || user?.institution_id || '';
+      if (!schoolId && token) {
+        try {
+          const parts = token.split('.');
+          if (parts.length === 3) {
+            const decoded = JSON.parse(atob(parts[1]));
+            schoolId = decoded.schoolId || '';
+          }
+        } catch (err) {
+          console.error('Failed to decode token:', err);
+        }
+      }
+      
+      if (!schoolId) {
+        throw new Error('School ID not found. Please login again.');
+      }
+
+      const result = await apiClient.createSchoolUser(schoolId, apiRequest as any, token);
+      if (!result.ok || !result.data) {
+        throw new Error(result.error || 'Failed to enrol staff');
+      }
 
       setShowStaffModal(false);
-      showToast(`Staff member '${staffForm.full_name}' enrolled with AES-256 encrypted Government ID!`);
+      showToast(`Staff member '${staffForm.full_name}' enrolled successfully as ${staffForm.role}!`);
       fetchData();
       setStaffForm({
         full_name: '',
         email: '',
         phone_number: '',
-        role: 'Teacher',
-        sub_role: 'Class Teacher',
+        role: 'Guard',
+        sub_role: '',
         employee_id: '',
         govt_id: '',
         mfa_method: 'EMAIL',
@@ -147,7 +229,7 @@ export const SchoolAdminEngine: React.FC = () => {
   const handleEnrolStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch('/api/v1/users/students', {
+      const res = await fetch(`${API_BASE_URL}/api/v1/users/students`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({

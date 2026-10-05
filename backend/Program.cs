@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using System.Security.Cryptography;
 using System.Security.Claims;
 using System.IdentityModel.Tokens.Jwt;
@@ -6,6 +7,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.AspNetCore.Http.Json;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 namespace Backend;
@@ -32,14 +35,52 @@ enum VisitStatus
 }
 
 record LoginRequest(string Email, string Password = "");
-record LoginResponse(Guid UserId, string Role, string AccessToken, bool RequiresMfa = false);
+record LoginResponse(Guid UserId, string Role, string AccessToken, bool RequiresMfa = false, Guid SchoolId = default);
 record VerifyMfaRequest(string SessionId, string Code);
+record ForgotPasswordRequest(string Email);
+record ResetPasswordRequest(string Email, string ResetCode, string NewPassword);
+record ChangePasswordRequest(string CurrentPassword, string NewPassword);
+record UpdateProfileRequest(string? FullName = null, string? PhoneNumber = null);
+record ResendMfaRequest(string Email);
 record CreateSchoolRequest(string Name, string SchoolAdminName, string SchoolAdminEmail, string SchoolAdminPhone);
 record CreateUserRequest(UserRole Role, string Name, string Email, string Phone, bool TwoFactorEnabled);
 record PreRegisterVisitorRequest(Guid SchoolId, string FullName, string Phone, string VehicleLicensePlate, string PurposeOfVisit, string HostTeacherName);
-record WalkInCheckInRequest(Guid SchoolId, string FullName, string ContactPhoneNumber, string VehicleLicensePlate, string PurposeOfVisit);
+record WalkInCheckInRequest
+{
+    public Guid schoolId { get; set; }
+    public string fullName { get; set; } = string.Empty;
+    public string contactPhoneNumber { get; set; } = string.Empty;
+    public string? vehicleLicensePlate { get; set; }
+    public string purpose { get; set; } = string.Empty;
+}
+
+record WalkInCheckInResponse
+{
+    public string Id { get; set; } = string.Empty;
+    public string FullName { get; set; } = string.Empty;
+    public string VisitorId { get; set; } = string.Empty;
+    public string BadgeCode { get; set; } = string.Empty;
+    public string Purpose { get; set; } = string.Empty;
+    public string CheckedInAt { get; set; } = string.Empty;
+    public string Status { get; set; } = string.Empty;
+}
 record QrCheckInRequest(string QrToken);
 record BadgeCheckoutRequest(string BadgeCode);
+record OnboardInstitutionRequest(
+    string Name,
+    string? RegistrationNo = null,
+    string? TaxId = null,
+    string? SubscriptionTier = null,
+    string? BillingContact = null,
+    string? PhysicalAddress = null,
+    string? OfficialEmail = null,
+    string? OfficialPhone = null,
+    string? SuperAdminName = null,
+    string SuperAdminEmail = "",
+    string? SuperAdminPhone = null,
+    string? SuperAdminGovtId = null
+);
+record ChangeInstitutionStatusRequest(string Status);
 
 // ================ IDENTITY SETUP ================
 
@@ -51,6 +92,12 @@ class ApplicationUser : IdentityUser<Guid>
     public string PhoneNumberField { get; set; } = string.Empty;
     public bool Active { get; set; }
     public string? MfaCode { get; set; }
+    public string? PasswordResetToken { get; set; }
+    public DateTimeOffset? PasswordResetTokenExpiryAt { get; set; }
+    public int PasswordResetAttempts { get; set; }
+    public DateTimeOffset? LastPasswordResetAttempt { get; set; }
+    public DateTimeOffset? LastLoginAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
 class MfaSession
@@ -115,11 +162,11 @@ sealed class VamsDbContext(DbContextOptions<VamsDbContext> options) : IdentityDb
         modelBuilder.Entity<ActivityLogEntity>().HasIndex(x => new { x.SchoolId, x.Timestamp });
     }
 
-    public async Task<VisitorEntity> GetOrCreateVisitorAsync(Guid schoolId, string fullName, string phone, string vehiclePlate)
+    public async Task<VisitorEntity> GetOrCreateVisitorAsync(Guid schoolId, string fullName, string phone, string? vehiclePlate)
     {
         var normalizedName = fullName.Trim();
         var normalizedPhone = phone.Trim();
-        var normalizedPlate = vehiclePlate.Trim();
+        var normalizedPlate = (vehiclePlate ?? "").Trim();
 
         var existing = await Visitors.FirstOrDefaultAsync(v =>
             v.SchoolId == schoolId &&
@@ -463,12 +510,24 @@ builder.Services.AddCors(options =>
     });
 });
 
-var connectionString = builder.Configuration.GetConnectionString("AzureSql")
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+    ?? builder.Configuration.GetConnectionString("AzureSql")
     ?? builder.Configuration["AZURE_SQL_CONNECTION_STRING"]
-    ?? throw new InvalidOperationException("Missing Azure SQL connection string. Set ConnectionStrings:AzureSql or AZURE_SQL_CONNECTION_STRING.");
+    ?? throw new InvalidOperationException("Missing connection string. Set ConnectionStrings:DefaultConnection for SQLite or ConnectionStrings:AzureSql for production.");
 
 builder.Services.AddDbContext<VamsDbContext>(options =>
-    options.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure()));
+{
+    if (connectionString.Contains(".db"))
+    {
+        // SQLite for development
+        options.UseSqlite(connectionString);
+    }
+    else
+    {
+        // SQL Server for production
+        options.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure());
+    }
+});
 
 builder.Services.AddSingleton<IMfaService>(sp => new EmailMfaService(
     builder.Configuration["MFA:EmailProvider"] ?? "demo",
@@ -517,6 +576,13 @@ builder.Services.AddAuthorization();
 builder.Services.AddScoped<IJwtService, JwtService>();
 
 builder.Services.AddMemoryCache();
+
+// Configure JSON to accept camelCase properties from frontend
+builder.Services.Configure<Microsoft.AspNetCore.Http.Json.JsonOptions>(options =>
+{
+    options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+    options.SerializerOptions.PropertyNameCaseInsensitive = true;
+});
 
 var app = builder.Build();
 
@@ -603,7 +669,7 @@ api.MapPost("/auth/verify-mfa", async (VerifyMfaRequest request, UserManager<App
 
     cache.Remove($"mfa:{request.SessionId}");
     var token = jwtService.GenerateToken(user);
-    return Results.Ok(new LoginResponse(user.Id, user.Role.ToString(), token, RequiresMfa: false));
+    return Results.Ok(new LoginResponse(user.Id, user.Role.ToString(), token, RequiresMfa: false, user.SchoolId));
 });
 
 api.MapGet("/auth/me", async (HttpContext context, UserManager<ApplicationUser> userManager) =>
@@ -620,7 +686,7 @@ api.MapGet("/auth/me", async (HttpContext context, UserManager<ApplicationUser> 
         return Results.Unauthorized();
     }
 
-    return Results.Ok(new { id = user.Id, email = user.Email, name = user.FullName, role = user.Role });
+    return Results.Ok(new { id = user.Id, email = user.Email, name = user.FullName, role = user.Role.ToString(), schoolId = user.SchoolId });
 }).RequireAuthorization();
 
 api.MapGet("/schools", async (VamsDbContext db) =>
@@ -677,8 +743,33 @@ api.MapPost("/system-admin/schools", async (CreateSchoolRequest request, VamsDbC
     return Results.Created($"/api/schools/{school.Id}", new { school.Id, school.Name, schoolAdmin = new { admin.Id, admin.Email, admin.FullName } });
 });
 
-api.MapPost("/schools/{schoolId:guid}/users", async (Guid schoolId, CreateUserRequest request, VamsDbContext db, UserManager<ApplicationUser> userManager) =>
+api.MapPost("/schools/{schoolId:guid}/users", async (Guid schoolId, CreateUserRequest request, HttpContext context, VamsDbContext db, UserManager<ApplicationUser> userManager) =>
 {
+    // Authorization: verify caller is authenticated and is a SchoolAdmin for this school
+    var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+    if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var userIdGuid))
+    {
+        return Results.Unauthorized();
+    }
+
+    var currentUser = await userManager.FindByIdAsync(userIdGuid.ToString());
+    if (currentUser is null || !currentUser.Active)
+    {
+        return Results.Unauthorized();
+    }
+
+    // Only SchoolAdmins can add staff to their school
+    if (currentUser.Role != UserRole.SchoolAdmin)
+    {
+        return Results.Json(new { message = "Only school administrators can add staff" }, statusCode: StatusCodes.Status403Forbidden);
+    }
+
+    // Verify caller is admin of this specific school
+    if (currentUser.SchoolId != schoolId)
+    {
+        return Results.Json(new { message = "You can only add staff to your own school" }, statusCode: StatusCodes.Status403Forbidden);
+    }
+
     var schoolExists = await db.Schools.AsNoTracking().AnyAsync(s => s.Id == schoolId);
     if (!schoolExists)
     {
@@ -722,8 +813,8 @@ api.MapPost("/schools/{schoolId:guid}/users", async (Guid schoolId, CreateUserRe
     });
 
     await db.SaveChangesAsync();
-    return Results.Created($"/api/users/{user.Id}", new { user.Id, user.Email, user.FullName, user.Role });
-});
+    return Results.Created($"/api/users/{user.Id}", new { user.Id, user.Email, user.FullName, role = user.Role.ToString() });
+}).RequireAuthorization();
 
 api.MapGet("/schools/{schoolId:guid}/users", async (Guid schoolId, VamsDbContext db) =>
 {
@@ -736,11 +827,31 @@ api.MapGet("/schools/{schoolId:guid}/users", async (Guid schoolId, VamsDbContext
 
 api.MapGet("/schools/{schoolId:guid}/visitors", async (Guid schoolId, VamsDbContext db) =>
 {
-    var visitors = await db.Visitors.AsNoTracking()
-        .Where(x => x.SchoolId == schoolId)
-        .OrderBy(x => x.FullName)
-        .ToListAsync();
-    return Results.Ok(visitors);
+    // Get recent visits with visitor info, ordered by most recent check-in first
+    var visitorVisits = (await db.Visits.AsNoTracking()
+        .Where(v => v.SchoolId == schoolId)
+        .ToListAsync())  // Load into memory first to avoid SQLite DateTimeOffset ordering issue
+        .OrderByDescending(v => v.CheckedInAt)
+        .Join(
+            await db.Visitors.AsNoTracking().ToListAsync(),
+            visit => visit.VisitorId,
+            visitor => visitor.Id,
+            (visit, visitor) => new
+            {
+                id = visitor.Id.ToString(),
+                visitor_name = visitor.FullName,
+                visitor_phone = visitor.Phone,
+                visitor_type = visit.VisitType == VisitType.WalkIn ? "Contractor" : "Pre-registered",
+                purpose = visit.Purpose,
+                vehicle_plate = visitor.VehicleLicensePlate,
+                status = visit.Status == VisitStatus.In ? "Checked-In" : "Checked-Out",
+                checked_in_at = visit.CheckedInAt.ToString("O"),
+                badge_code = visit.BadgeCode,
+                qr_passkey = ""
+            }
+        )
+        .ToList();
+    return Results.Ok(visitorVisits);
 });
 
 api.MapPost("/visitors/pre-register", async (PreRegisterVisitorRequest request, VamsDbContext db) =>
@@ -786,27 +897,30 @@ api.MapPost("/visitors/pre-register", async (PreRegisterVisitorRequest request, 
     return Results.Ok(preRegistration);
 });
 
-api.MapPost("/visitors/walkin-checkin", async (WalkInCheckInRequest request, VamsDbContext db) =>
+api.MapPost("/visitors/walkin-checkin", async ([FromBody]WalkInCheckInRequest request, VamsDbContext db) =>
 {
-    var schoolExists = await db.Schools.AsNoTracking().AnyAsync(s => s.Id == request.SchoolId);
+    // Debug logging
+    Console.WriteLine($"[DEBUG] Incoming request - fullName: '{request.fullName}', contactPhoneNumber: '{request.contactPhoneNumber}', purpose: '{request.purpose}'");
+    
+    var schoolExists = await db.Schools.AsNoTracking().AnyAsync(s => s.Id == request.schoolId);
     if (!schoolExists)
     {
         return Results.NotFound(new { message = "School not found." });
     }
 
     var visitor = await db.GetOrCreateVisitorAsync(
-        request.SchoolId,
-        request.FullName,
-        request.ContactPhoneNumber,
-        request.VehicleLicensePlate);
+        request.schoolId,
+        request.fullName,
+        request.contactPhoneNumber,
+        request.vehicleLicensePlate);
 
     var visit = new VisitEntity
     {
         Id = Guid.NewGuid(),
-        SchoolId = request.SchoolId,
+        SchoolId = request.schoolId,
         VisitorId = visitor.Id,
         VisitType = VisitType.WalkIn,
-        Purpose = request.PurposeOfVisit.Trim(),
+        Purpose = request.purpose.Trim(),
         CheckedInAt = DateTimeOffset.UtcNow,
         Status = VisitStatus.In,
         BadgeCode = $"badge-{Guid.NewGuid():N}"
@@ -816,7 +930,7 @@ api.MapPost("/visitors/walkin-checkin", async (WalkInCheckInRequest request, Vam
     db.ActivityLogs.Add(new ActivityLogEntity
     {
         Id = Guid.NewGuid(),
-        SchoolId = request.SchoolId,
+        SchoolId = request.schoolId,
         ActorUserId = Guid.Empty,
         Action = "VISITOR_CHECKED_IN_WALKIN",
         EntityType = "Visit",
@@ -826,7 +940,24 @@ api.MapPost("/visitors/walkin-checkin", async (WalkInCheckInRequest request, Vam
     });
 
     await db.SaveChangesAsync();
-    return Results.Ok(visit);
+    
+    // Create the response object with the actual values
+    var responseObject = new WalkInCheckInResponse
+    {
+        Id = visit.Id.ToString(),
+        FullName = visitor.FullName,
+        VisitorId = visitor.Id.ToString(),
+        BadgeCode = visit.BadgeCode,
+        Purpose = visit.Purpose,
+        CheckedInAt = visit.CheckedInAt.ToString("O"),
+        Status = visit.Status.ToString()
+    };
+    
+    // Serialize explicitly with camelCase naming policy
+    var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    var json = System.Text.Json.JsonSerializer.Serialize(responseObject, options);
+    
+    return Results.Text(json, contentType: "application/json", statusCode: 201);
 });
 
 api.MapPost("/visits/qr-checkin", async (QrCheckInRequest request, VamsDbContext db) =>
@@ -916,6 +1047,367 @@ api.MapGet("/schools/{schoolId:guid}/activity-logs", async (Guid schoolId, VamsD
         .Take(200)
         .ToListAsync();
     return Results.Ok(logs);
+});
+
+// ================ USER ACCOUNT ENDPOINTS ================
+
+api.MapPost("/auth/forgot-password", async (ForgotPasswordRequest request, UserManager<ApplicationUser> userManager, IMfaService emailService) =>
+{
+    var user = await userManager.FindByEmailAsync(request.Email.Trim());
+    if (user is null || !user.Active)
+    {
+        // Don't reveal if email exists - security best practice
+        return Results.Ok(new { message = "If the email exists, a password reset code has been sent" });
+    }
+
+    var resetCode = Guid.NewGuid().ToString().Substring(0, 8).ToUpper();
+    user.PasswordResetToken = resetCode;
+    user.PasswordResetTokenExpiryAt = DateTimeOffset.UtcNow.AddHours(1);
+    user.UpdatedAt = DateTimeOffset.UtcNow;
+
+    var result = await userManager.UpdateAsync(user);
+    if (!result.Succeeded)
+    {
+        return Results.BadRequest(new { message = "Failed to generate reset code", errors = result.Errors });
+    }
+
+    try
+    {
+        await emailService.SendMfaCodeAsync(user.Email!, $"Your password reset code is: {resetCode}\n\nThis code expires in 1 hour.");
+        return Results.Ok(new { message = "If the email exists, a password reset code has been sent" });
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { message = $"Failed to send reset code: {ex.Message}" });
+    }
+});
+
+// ================ SYSTEM ADMIN v1 API ENDPOINTS ================
+
+// GET /api/v1/institutions - List all schools/institutions
+api.MapGet("/v1/institutions", async (VamsDbContext db) =>
+{
+    var institutions = await db.Schools
+        .Select(s => new
+        {
+            id = s.Id,
+            name = s.Name,
+            status = s.Active ? "Active" : "Suspended",
+            created_at = s.CreatedAt,
+            created_by_email = s.CreatedByEmail
+        })
+        .ToListAsync();
+
+    // Sort client-side since SQLite doesn't support DateTimeOffset in ORDER BY
+    var sorted = institutions.OrderByDescending(x => x.created_at).ToList();
+
+    return Results.Ok(new { institutions = sorted });
+}).RequireAuthorization();
+
+// POST /api/v1/institutions - Onboard new school
+api.MapPost("/v1/institutions", async (OnboardInstitutionRequest request, VamsDbContext db, UserManager<ApplicationUser> userManager) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Name))
+        return Results.BadRequest(new { error = "Institution name is required" });
+
+    if (string.IsNullOrWhiteSpace(request.SuperAdminEmail))
+        return Results.BadRequest(new { error = "Super admin email is required" });
+
+    // Check if school already exists
+    var existingSchool = await db.Schools.FirstOrDefaultAsync(s => s.Name == request.Name);
+    if (existingSchool is not null)
+        return Results.BadRequest(new { error = "Institution with this name already exists" });
+
+    var schoolId = Guid.NewGuid();
+    var school = new SchoolEntity
+    {
+        Id = schoolId,
+        Name = request.Name,
+        Active = false,
+        CreatedAt = DateTimeOffset.UtcNow,
+        CreatedByEmail = "system@krogvams.com"
+    };
+
+    db.Schools.Add(school);
+
+    // Create Super Admin user for this school
+    var superAdminUser = new ApplicationUser
+    {
+        Id = Guid.NewGuid(),
+        UserName = request.SuperAdminEmail,
+        Email = request.SuperAdminEmail,
+        FullName = request.SuperAdminName ?? "School Administrator",
+        PhoneNumber = request.SuperAdminPhone,
+        Role = UserRole.SchoolAdmin,
+        SchoolId = schoolId,
+        Active = false,
+        TwoFactorEnabled = true,
+        UpdatedAt = DateTimeOffset.UtcNow
+    };
+
+    var passwordResult = await userManager.CreateAsync(superAdminUser, "TempPassword@123");
+    if (!passwordResult.Succeeded)
+    {
+        return Results.BadRequest(new { error = "Failed to create super admin user", errors = passwordResult.Errors });
+    }
+
+    await db.SaveChangesAsync();
+
+    return Results.Created($"/api/v1/institutions/{schoolId}", new
+    {
+        institution = new
+        {
+            id = school.Id,
+            name = school.Name,
+            status = "Pending",
+            super_admin_email = request.SuperAdminEmail,
+            super_admin_name = request.SuperAdminName
+        }
+    });
+}).RequireAuthorization();
+
+// PUT /api/v1/institutions/{id}/activate - Activate institution
+api.MapPut("/v1/institutions/{id}/activate", async (Guid id, VamsDbContext db, UserManager<ApplicationUser> userManager) =>
+{
+    var school = await db.Schools.FirstOrDefaultAsync(s => s.Id == id);
+    if (school is null)
+        return Results.NotFound(new { error = "Institution not found" });
+
+    school.Active = true;
+
+    // Activate the super admin user
+    var superAdmin = await userManager.Users.FirstOrDefaultAsync(u => u.SchoolId == id && u.Role == UserRole.SchoolAdmin);
+    if (superAdmin is not null)
+    {
+        superAdmin.Active = true;
+        await userManager.UpdateAsync(superAdmin);
+    }
+
+    db.Schools.Update(school);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { message = "Institution activated successfully" });
+}).RequireAuthorization();
+
+// PUT /api/v1/institutions/{id}/status - Change institution status
+api.MapPut("/v1/institutions/{id}/status", async (Guid id, ChangeInstitutionStatusRequest request, VamsDbContext db) =>
+{
+    var school = await db.Schools.FirstOrDefaultAsync(s => s.Id == id);
+    if (school is null)
+        return Results.NotFound(new { error = "Institution not found" });
+
+    school.Active = request.Status == "Active";
+    db.Schools.Update(school);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { message = $"Institution status changed to {request.Status}" });
+}).RequireAuthorization();
+
+// GET /api/v1/users - List all platform users
+api.MapGet("/v1/users", async (VamsDbContext db, UserManager<ApplicationUser> userManager) =>
+{
+    var users = await userManager.Users
+        .Where(u => u.Active)
+        .Select(u => new
+        {
+            id = u.Id,
+            email = u.Email,
+            full_name = u.FullName,
+            phone = u.PhoneNumber,
+            role = u.Role.ToString(),
+            school_id = u.SchoolId,
+            two_factor_enabled = u.TwoFactorEnabled,
+            created_at = u.UpdatedAt
+        })
+        .ToListAsync();
+
+    // Sort client-side since SQLite doesn't support DateTimeOffset in ORDER BY
+    var sorted = users.OrderByDescending(u => u.created_at).ToList();
+
+    return Results.Ok(new { users = sorted });
+}).RequireAuthorization();
+
+// POST /api/v1/users/{id}/reset-password - Reset user password
+api.MapPost("/v1/users/{id}/reset-password", async (Guid id, UserManager<ApplicationUser> userManager) =>
+{
+    var user = await userManager.FindByIdAsync(id.ToString());
+    if (user is null)
+        return Results.NotFound(new { error = "User not found" });
+
+    var tempPassword = $"TempReset@{Guid.NewGuid().ToString().Substring(0, 8)}";
+    var result = await userManager.RemovePasswordAsync(user);
+    if (!result.Succeeded)
+        return Results.BadRequest(new { error = "Failed to reset password" });
+
+    result = await userManager.AddPasswordAsync(user, tempPassword);
+    if (!result.Succeeded)
+        return Results.BadRequest(new { error = "Failed to set temporary password" });
+
+    return Results.Ok(new { message = $"Password reset. Temporary password: {tempPassword}", temporary_password = tempPassword });
+}).RequireAuthorization();
+
+// GET /api/v1/audit - List system audit logs
+api.MapGet("/v1/audit", async (VamsDbContext db) =>
+{
+    var logs = await db.ActivityLogs
+        .Take(500)
+        .Select(al => new
+        {
+            id = al.Id,
+            action = al.Action,
+            entity_type = al.EntityType,
+            entity_id = al.EntityId,
+            details = al.Details,
+            timestamp = al.Timestamp,
+            school_id = al.SchoolId
+        })
+        .ToListAsync();
+
+    // Sort client-side since SQLite doesn't support DateTimeOffset in ORDER BY
+    var sorted = logs.OrderByDescending(al => al.timestamp).ToList();
+
+    return Results.Ok(new { logs = sorted, total = sorted.Count });
+}).RequireAuthorization();
+
+
+api.MapPost("/auth/reset-password", async (ResetPasswordRequest request, UserManager<ApplicationUser> userManager) =>
+{
+    var user = await userManager.FindByEmailAsync(request.Email.Trim());
+    if (user is null || !user.Active)
+    {
+        return Results.Json(new { message = "Invalid email or user account" }, statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    if (string.IsNullOrEmpty(user.PasswordResetToken) || user.PasswordResetToken != request.ResetCode.Trim())
+    {
+        return Results.BadRequest(new { message = "Invalid or expired reset code" });
+    }
+
+    if (DateTimeOffset.UtcNow > user.PasswordResetTokenExpiryAt)
+    {
+        return Results.BadRequest(new { message = "Reset code has expired" });
+    }
+
+    var result = await userManager.RemovePasswordAsync(user);
+    if (!result.Succeeded)
+    {
+        return Results.BadRequest(new { message = "Failed to reset password", errors = result.Errors });
+    }
+
+    result = await userManager.AddPasswordAsync(user, request.NewPassword);
+    if (!result.Succeeded)
+    {
+        return Results.BadRequest(new { message = "Failed to set new password", errors = result.Errors });
+    }
+
+    user.PasswordResetToken = null;
+    user.PasswordResetTokenExpiryAt = null;
+    user.UpdatedAt = DateTimeOffset.UtcNow;
+    await userManager.UpdateAsync(user);
+
+    return Results.Ok(new { message = "Password reset successful" });
+});
+
+api.MapPost("/auth/change-password", async (ChangePasswordRequest request, HttpContext context, UserManager<ApplicationUser> userManager) =>
+{
+    var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+    if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var userIdGuid))
+    {
+        return Results.Unauthorized();
+    }
+
+    var user = await userManager.FindByIdAsync(userIdGuid.ToString());
+    if (user is null || !user.Active)
+    {
+        return Results.Unauthorized();
+    }
+
+    var passwordValid = await userManager.CheckPasswordAsync(user, request.CurrentPassword);
+    if (!passwordValid)
+    {
+        return Results.BadRequest(new { message = "Current password is incorrect" });
+    }
+
+    var result = await userManager.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword);
+    if (!result.Succeeded)
+    {
+        return Results.BadRequest(new { message = "Failed to change password", errors = result.Errors });
+    }
+
+    user.UpdatedAt = DateTimeOffset.UtcNow;
+    await userManager.UpdateAsync(user);
+
+    return Results.Ok(new { message = "Password changed successfully" });
+}).RequireAuthorization();
+
+api.MapPut("/auth/profile", async (UpdateProfileRequest request, HttpContext context, UserManager<ApplicationUser> userManager, VamsDbContext db) =>
+{
+    var userId = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+    if (string.IsNullOrEmpty(userId) || !Guid.TryParse(userId, out var userIdGuid))
+    {
+        return Results.Unauthorized();
+    }
+
+    var user = await userManager.FindByIdAsync(userIdGuid.ToString());
+    if (user is null || !user.Active)
+    {
+        return Results.Unauthorized();
+    }
+
+    if (!string.IsNullOrEmpty(request.FullName))
+    {
+        user.FullName = request.FullName.Trim();
+    }
+
+    if (!string.IsNullOrEmpty(request.PhoneNumber))
+    {
+        user.PhoneNumber = request.PhoneNumber.Trim();
+    }
+
+    user.UpdatedAt = DateTimeOffset.UtcNow;
+    var result = await userManager.UpdateAsync(user);
+    if (!result.Succeeded)
+    {
+        return Results.BadRequest(new { message = "Failed to update profile", errors = result.Errors });
+    }
+
+    db.ActivityLogs.Add(new ActivityLogEntity
+    {
+        Id = Guid.NewGuid(),
+        SchoolId = user.SchoolId,
+        ActorUserId = user.Id,
+        Action = "PROFILE_UPDATED",
+        EntityType = "User",
+        EntityId = user.Id.ToString(),
+        Details = $"User {user.Email} updated profile",
+        Timestamp = DateTimeOffset.UtcNow
+    });
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new { id = user.Id, email = user.Email, name = user.FullName, phone = user.PhoneNumber, role = user.Role.ToString(), schoolId = user.SchoolId });
+}).RequireAuthorization();
+
+api.MapPost("/auth/resend-mfa", async (ResendMfaRequest request, UserManager<ApplicationUser> userManager, IMfaService mfaService, IMemoryCache cache) =>
+{
+    var user = await userManager.FindByEmailAsync(request.Email.Trim());
+    if (user is null || !user.Active || !user.TwoFactorEnabled)
+    {
+        return Results.BadRequest(new { message = "User not found or MFA not enabled" });
+    }
+
+    var mfaCode = user.MfaCode ?? Guid.NewGuid().ToString().Substring(0, 6).ToUpper();
+    var sessionId = Guid.NewGuid().ToString();
+
+    try
+    {
+        await mfaService.SendMfaCodeAsync(user.Email!, mfaCode);
+        cache.Set($"mfa:{sessionId}", new MfaSession { UserId = user.Id, Code = mfaCode, ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5) }, TimeSpan.FromMinutes(5));
+        return Results.Ok(new { sessionId, message = "MFA code resent to email" });
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { message = $"Failed to send MFA code: {ex.Message}" });
+    }
 });
 
 app.Run();

@@ -1,56 +1,55 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { User, MFAMethod } from '../types';
-import { apiFetch } from '../lib/api';
+import * as apiClient from '../lib/api-client';
 
-interface AuthUser {
+export interface AuthUser {
   id: string;
-  institution_id: string | null;
-  institution_name: string | null;
-  institution_tier: string | null;
-  role: string;
-  sub_role: string | null;
-  full_name: string;
   email: string;
-  phone_number: string;
-  govt_id_masked: string;
-  profile_photo_url: string;
-  mfa_enabled: boolean;
-  mfa_method: MFAMethod;
-  status: string;
-  employee_id?: string;
+  name: string;
+  role: string;
+  schoolId: string;
 }
 
 interface AuthContextType {
   user: AuthUser | null;
   loading: boolean;
   token: string | null;
-  loginStep1: (email: string, password: string) => Promise<any>;
-  verifyMFA: (challengeId: string, otpCode: string) => Promise<boolean>;
-  resendOTP: (challengeId: string) => Promise<string | null>;
-  logout: () => Promise<void>;
+  sessionId: string | null;
+  loginStep1: (email: string, password: string) => Promise<{ sessionId: string; requiresMfa: boolean }>;
+  verifyMFA: (sessionId: string, code: string) => Promise<boolean>;
+  resendMFA: (email: string) => Promise<{ sessionId: string; message: string }>;
+  logout: () => void;
   refreshUser: () => Promise<void>;
-  requestPasswordReset: (email: string) => Promise<any>;
-  confirmPasswordReset: (challengeId: string, otp: string, newPass: string) => Promise<any>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem('vams_token'));
+  const [token, setToken] = useState<string | null>(() => apiClient.getStoredToken());
+  const [sessionId, setSessionId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const refreshUser = async () => {
+    if (!token) {
+      setUser(null);
+      setLoading(false);
+      return;
+    }
+
     try {
-      const res = await apiFetch('/api/v1/auth/me', {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (res.ok && res.data?.user) {
-        setUser(res.data.user);
+      const result = await apiClient.getCurrentUser(token);
+      if (result.ok && result.data) {
+        setUser({
+          id: result.data.id,
+          email: result.data.email,
+          name: result.data.name,
+          role: result.data.role,
+          schoolId: result.data.schoolId,
+        });
       } else {
         setUser(null);
         setToken(null);
-        localStorage.removeItem('vams_token');
+        apiClient.logout();
       }
     } catch (err) {
       console.error('Error fetching current user:', err);
@@ -65,81 +64,76 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [token]);
 
   const loginStep1 = async (email: string, password: string) => {
-    const res = await apiFetch('/api/v1/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password, deviceFingerprint: navigator.userAgent }),
-    });
-    if (!res.ok) {
-      throw new Error(res.data?.error || 'Invalid credentials');
+    const result = await apiClient.login(email, password);
+    if (!result.ok || !result.data) {
+      throw new Error(result.error || 'Login failed');
     }
-    return res.data;
+
+    // If no MFA required, directly store token and fetch user profile
+    if (!result.data.requiresMfa && result.data.accessToken) {
+      const token = result.data.accessToken;
+      apiClient.setStoredToken(token);
+      setToken(token);
+      
+      // Fetch user profile
+      const userResult = await apiClient.getCurrentUser(token);
+      if (userResult.ok && userResult.data) {
+        setUser({
+          id: userResult.data.id,
+          email: userResult.data.email,
+          name: userResult.data.name,
+          role: userResult.data.role,
+          schoolId: userResult.data.schoolId,
+        });
+      }
+    } else {
+      // MFA required
+      setSessionId(result.data.sessionId || '');
+    }
+
+    return result.data;
   };
 
-  const verifyMFA = async (challengeId: string, otpCode: string) => {
-    const res = await apiFetch('/api/v1/auth/mfa/verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        challenge_id: challengeId,
-        otp_code: otpCode,
-        deviceFingerprint: navigator.userAgent,
-      }),
-    });
-    if (!res.ok) {
-      throw new Error(res.data?.error || 'MFA verification failed');
+  const verifyMFA = async (sessionId: string, code: string) => {
+    const result = await apiClient.verifyMfa(sessionId, code);
+    if (!result.ok || !result.data) {
+      throw new Error(result.error || 'MFA verification failed');
     }
 
-    if (res.data.token) {
-      setToken(res.data.token);
-      localStorage.setItem('vams_token', res.data.token);
-      setUser(res.data.user);
-      return true;
+    const token = result.data.accessToken;
+    apiClient.setStoredToken(token);
+    setToken(token);
+
+    // Fetch user profile after successful MFA
+    const userResult = await apiClient.getCurrentUser(token);
+    if (userResult.ok && userResult.data) {
+      setUser({
+        id: userResult.data.id,
+        email: userResult.data.email,
+        name: userResult.data.name,
+        role: userResult.data.role,
+        schoolId: userResult.data.schoolId,
+      });
     }
-    return false;
+
+    setSessionId(null);
+    return true;
   };
 
-  const resendOTP = async (challengeId: string) => {
-    const res = await apiFetch('/api/v1/auth/mfa/resend', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ challenge_id: challengeId }),
-    });
-    if (!res.ok) {
-      throw new Error(res.data?.error || 'Failed to resend code');
+  const resendMFA = async (email: string) => {
+    const result = await apiClient.resendMfa(email);
+    if (!result.ok || !result.data) {
+      throw new Error(result.error || 'Failed to resend MFA code');
     }
-    return res.data.simulated_otp || null;
+    setSessionId(result.data.sessionId);
+    return result.data;
   };
 
-  const logout = async () => {
-    try {
-      await apiFetch('/api/v1/auth/logout', { method: 'POST' });
-    } catch (err) {
-      console.error(err);
-    }
+  const logout = () => {
+    apiClient.logout();
     setUser(null);
     setToken(null);
-    localStorage.removeItem('vams_token');
-  };
-
-  const requestPasswordReset = async (email: string) => {
-    const res = await apiFetch('/api/v1/auth/password/reset-request', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }),
-    });
-    if (!res.ok) throw new Error(res.data?.error || 'Reset request failed');
-    return res.data;
-  };
-
-  const confirmPasswordReset = async (challengeId: string, otp: string, newPass: string) => {
-    const res = await apiFetch('/api/v1/auth/password/reset-confirm', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ challenge_id: challengeId, otp_code: otp, new_password: newPass }),
-    });
-    if (!res.ok) throw new Error(res.data?.error || 'Reset confirm failed');
-    return res.data;
+    setSessionId(null);
   };
 
   return (
@@ -148,13 +142,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         loading,
         token,
+        sessionId,
         loginStep1,
         verifyMFA,
-        resendOTP,
+        resendMFA,
         logout,
         refreshUser,
-        requestPasswordReset,
-        confirmPasswordReset,
       }}
     >
       {children}

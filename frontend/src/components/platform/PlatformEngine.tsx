@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { Institution, Invoice, User, AuditLog, SubscriptionTier } from '../../types';
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5225';
 import {
   Building2,
   Receipt,
@@ -35,6 +37,7 @@ export const PlatformEngine: React.FC = () => {
   const [showOnboardModal, setShowOnboardModal] = useState(false);
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
   const [selectedInstId, setSelectedInstId] = useState<string>('');
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3 | 4>(1);
 
   // Onboard Form State
   const [onboardForm, setOnboardForm] = useState({
@@ -57,9 +60,9 @@ export const PlatformEngine: React.FC = () => {
     setLoading(true);
     try {
       const [instRes, usersRes, auditRes] = await Promise.all([
-        fetch('/api/v1/institutions', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('/api/v1/users', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('/api/v1/audit', { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${API_BASE_URL}/api/v1/institutions`, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${API_BASE_URL}/api/v1/users`, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${API_BASE_URL}/api/v1/audit`, { headers: { Authorization: `Bearer ${token}` } }),
       ]);
 
       if (instRes.ok) {
@@ -68,7 +71,7 @@ export const PlatformEngine: React.FC = () => {
         // Fetch invoices for each institution
         const allInvoices: Invoice[] = [];
         for (const inst of d.institutions || []) {
-          const invRes = await fetch(`/api/v1/institutions/${inst.id}/invoices`, {
+          const invRes = await fetch(`${API_BASE_URL}/api/v1/institutions/${inst.id}/invoices`, {
             headers: { Authorization: `Bearer ${token}` },
           });
           if (invRes.ok) {
@@ -107,15 +110,32 @@ export const PlatformEngine: React.FC = () => {
   const handleOnboardSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch('/api/v1/institutions', {
+      // Convert snake_case to PascalCase for backend API
+      const requestBody = {
+        Name: onboardForm.name,
+        RegistrationNo: onboardForm.registration_no,
+        TaxId: onboardForm.tax_id,
+        SubscriptionTier: onboardForm.subscription_tier,
+        BillingContact: onboardForm.billing_contact,
+        PhysicalAddress: onboardForm.physical_address,
+        OfficialEmail: onboardForm.official_email,
+        OfficialPhone: onboardForm.official_phone,
+        SuperAdminName: onboardForm.super_admin_name,
+        SuperAdminEmail: onboardForm.super_admin_email,
+        SuperAdminPhone: onboardForm.super_admin_phone,
+        SuperAdminGovtId: onboardForm.super_admin_govt_id,
+      };
+
+      const res = await fetch(`${API_BASE_URL}/api/v1/institutions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify(onboardForm),
+        body: JSON.stringify(requestBody),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to onboard school');
 
       setShowOnboardModal(false);
+      setWizardStep(1);
       showNotification(`Institution '${data.institution.name}' onboarded successfully with status Pending!`);
       fetchData();
       setOnboardForm({
@@ -139,7 +159,7 @@ export const PlatformEngine: React.FC = () => {
 
   const handleAuthorizeInvoice = async (instId: string, invoiceId: string) => {
     try {
-      const res = await fetch(`/api/v1/institutions/${instId}/invoices/${invoiceId}/authorize`, {
+      const res = await fetch(`${API_BASE_URL}/api/v1/institutions/${instId}/invoices/${invoiceId}/authorize`, {
         method: 'PUT',
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -154,7 +174,7 @@ export const PlatformEngine: React.FC = () => {
 
   const handleReconcilePayment = async (instId: string, invoiceId: string) => {
     try {
-      const res = await fetch(`/api/v1/institutions/${instId}/invoices/${invoiceId}/pay`, {
+      const res = await fetch(`${API_BASE_URL}/api/v1/institutions/${instId}/invoices/${invoiceId}/pay`, {
         method: 'PUT',
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -572,6 +592,7 @@ export const PlatformEngine: React.FC = () => {
                   <tr>
                     <th className="px-6 py-3.5">Staff Member</th>
                     <th className="px-6 py-3.5">System Role</th>
+                    <th className="px-6 py-3.5">Institution</th>
                     <th className="px-6 py-3.5">Encrypted Govt ID</th>
                     <th className="px-6 py-3.5">MFA Method</th>
                     <th className="px-6 py-3.5">Status</th>
@@ -580,7 +601,6 @@ export const PlatformEngine: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-gray-800">
                   {usersList
-                    .filter((u) => !u.institution_id)
                     .map((u) => (
                       <tr key={u.id} className="hover:bg-[#181818] transition">
                         <td className="px-6 py-4 flex items-center space-x-3">
@@ -597,6 +617,11 @@ export const PlatformEngine: React.FC = () => {
                         <td className="px-6 py-4">
                           <span className="font-semibold text-indigo-400">{u.role}</span>
                           {u.sub_role && <div className="text-gray-500 text-[10px]">{u.sub_role}</div>}
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className="text-gray-300">
+                            {institutions.find((inst) => inst.id === u.school_id)?.name || 'N/A'}
+                          </span>
                         </td>
                         <td className="px-6 py-4 font-mono text-[11px] text-gray-300">{u.govt_id_masked}</td>
                         <td className="px-6 py-4">
@@ -668,167 +693,355 @@ export const PlatformEngine: React.FC = () => {
         )}
       </div>
 
-      {/* MODAL: ONBOARD INSTITUTION */}
+      {/* MODAL: ONBOARD INSTITUTION - MULTI-STEP WIZARD */}
       {showOnboardModal && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 backdrop-blur-xs">
           <div className="bg-[#111111] border border-gray-700 rounded-2xl max-w-2xl w-full p-6 text-white shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-800 mb-4">
+            {/* Header */}
+            <div className="flex items-center justify-between pb-4 border-b border-gray-800 mb-6">
               <h3 className="text-base font-bold text-white flex items-center">
                 <Building2 className="w-5 h-5 mr-2 text-indigo-400" />
-                Onboard New School (Institution KYC Form)
+                School Onboarding Wizard
               </h3>
               <button
-                onClick={() => setShowOnboardModal(false)}
+                onClick={() => {
+                  setShowOnboardModal(false);
+                  setWizardStep(1);
+                }}
                 className="text-gray-400 hover:text-white text-xs cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            <form onSubmit={handleOnboardSubmit} className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-semibold text-gray-300 mb-1">Institution Legal Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={onboardForm.name}
-                    onChange={(e) => setOnboardForm({ ...onboardForm, name: e.target.value })}
-                    placeholder="e.g. Oakridge International College"
-                    className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-gray-300 mb-1">Govt Registration / License No *</label>
-                  <input
-                    type="text"
-                    required
-                    value={onboardForm.registration_no}
-                    onChange={(e) => setOnboardForm({ ...onboardForm, registration_no: e.target.value })}
-                    placeholder="e.g. EDU-REG-2026-901"
-                    className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-gray-300 mb-1">Tax ID / EIN</label>
-                  <input
-                    type="text"
-                    value={onboardForm.tax_id}
-                    onChange={(e) => setOnboardForm({ ...onboardForm, tax_id: e.target.value })}
-                    placeholder="e.g. TAX-99102-C"
-                    className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-gray-300 mb-1">Subscription Tier *</label>
-                  <select
-                    value={onboardForm.subscription_tier}
-                    onChange={(e) => setOnboardForm({ ...onboardForm, subscription_tier: e.target.value as any })}
-                    className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-indigo-500"
-                  >
-                    <option value="Basic">Basic ($999/yr - Single Gate)</option>
-                    <option value="Premium">Premium ($1,999/yr - Multi-Gate + PWA)</option>
-                    <option value="Enterprise">Enterprise ($3,499/yr - Unlimited Gates + Lockdown)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-gray-300 mb-1">Official Contact Email *</label>
-                  <input
-                    type="email"
-                    required
-                    value={onboardForm.official_email}
-                    onChange={(e) => setOnboardForm({ ...onboardForm, official_email: e.target.value })}
-                    placeholder="admin@oakridge.edu"
-                    className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-gray-300 mb-1">Official Contact Phone</label>
-                  <input
-                    type="text"
-                    value={onboardForm.official_phone}
-                    onChange={(e) => setOnboardForm({ ...onboardForm, official_phone: e.target.value })}
-                    placeholder="+1 (555) 000-0000"
-                    className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
+            {/* Progress Indicator */}
+            <div className="mb-8">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-semibold text-gray-400">Step {wizardStep} of 4</span>
+                <span className="text-xs text-gray-500">
+                  {wizardStep === 1
+                    ? 'School Information'
+                    : wizardStep === 2
+                    ? 'System Admin Details'
+                    : wizardStep === 3
+                    ? 'Billing Contact'
+                    : 'Review & Submit'}
+                </span>
               </div>
-
-              {/* Physical Address */}
-              <div>
-                <label className="block font-semibold text-gray-300 mb-1">Physical Campus Address</label>
-                <input
-                  type="text"
-                  value={onboardForm.physical_address}
-                  onChange={(e) => setOnboardForm({ ...onboardForm, physical_address: e.target.value })}
-                  placeholder="Street, City, State, ZIP"
-                  className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-indigo-500"
-                />
+              <div className="flex gap-2">
+                {[1, 2, 3, 4].map((step) => (
+                  <div
+                    key={step}
+                    className={`flex-1 h-2 rounded-full transition ${
+                      step <= wizardStep ? 'bg-indigo-500' : 'bg-[#1a1a1a]'
+                    }`}
+                  />
+                ))}
               </div>
+            </div>
 
-              {/* First User: Super School Admin */}
-              <div className="pt-2 border-t border-gray-800">
-                <h4 className="font-bold text-indigo-400 mb-2">Initial Super School Admin KYC Details</h4>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <form onSubmit={handleOnboardSubmit} className="space-y-6 text-xs">
+              {/* STEP 1: School Information */}
+              {wizardStep === 1 && (
+                <div className="space-y-4">
                   <div>
-                    <label className="block font-semibold text-gray-300 mb-1">Principal / Admin Full Name *</label>
+                    <label className="block font-semibold text-gray-300 mb-2">Institution Legal Name *</label>
+                    <input
+                      type="text"
+                      required
+                      value={onboardForm.name}
+                      onChange={(e) => setOnboardForm({ ...onboardForm, name: e.target.value })}
+                      placeholder="e.g. Oakridge International College"
+                      className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-indigo-500 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-gray-300 mb-2">Government Registration / License Number *</label>
+                    <input
+                      type="text"
+                      required
+                      value={onboardForm.registration_no}
+                      onChange={(e) => setOnboardForm({ ...onboardForm, registration_no: e.target.value })}
+                      placeholder="e.g. EDU-REG-2026-901"
+                      className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-indigo-500 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-gray-300 mb-2">Tax ID / EIN (Optional)</label>
+                    <input
+                      type="text"
+                      value={onboardForm.tax_id}
+                      onChange={(e) => setOnboardForm({ ...onboardForm, tax_id: e.target.value })}
+                      placeholder="e.g. TAX-99102-C"
+                      className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-indigo-500 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-gray-300 mb-2">Physical Campus Address *</label>
+                    <input
+                      type="text"
+                      required
+                      value={onboardForm.physical_address}
+                      onChange={(e) => setOnboardForm({ ...onboardForm, physical_address: e.target.value })}
+                      placeholder="Street, City, State, ZIP"
+                      className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-indigo-500 text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 2: System Admin Details */}
+              {wizardStep === 2 && (
+                <div className="space-y-4">
+                  <div className="bg-[#1a1a1a] border border-gray-800 rounded-xl p-4 mb-4">
+                    <p className="text-xs text-gray-400">
+                      Create the initial System Admin account for your school. This person will manage all staff and settings.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-gray-300 mb-2">Principal / Admin Full Name *</label>
                     <input
                       type="text"
                       required
                       value={onboardForm.super_admin_name}
                       onChange={(e) => setOnboardForm({ ...onboardForm, super_admin_name: e.target.value })}
                       placeholder="Dr. Katherine Cross"
-                      className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-indigo-500"
+                      className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-indigo-500 text-sm"
                     />
                   </div>
+
                   <div>
-                    <label className="block font-semibold text-gray-300 mb-1">Admin Official Email *</label>
+                    <label className="block font-semibold text-gray-300 mb-2">Admin Official Email Address *</label>
                     <input
                       type="email"
                       required
                       value={onboardForm.super_admin_email}
                       onChange={(e) => setOnboardForm({ ...onboardForm, super_admin_email: e.target.value })}
                       placeholder="katherine.cross@oakridge.edu"
-                      className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-indigo-500"
+                      className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-indigo-500 text-sm"
                     />
                   </div>
+
                   <div>
-                    <label className="block font-semibold text-gray-300 mb-1">Government ID (Encrypted at Rest)</label>
-                    <input
-                      type="text"
-                      value={onboardForm.super_admin_govt_id}
-                      onChange={(e) => setOnboardForm({ ...onboardForm, super_admin_govt_id: e.target.value })}
-                      placeholder="e.g. DL-CA-9910283"
-                      className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-gray-300 mb-1">Admin Contact Phone</label>
+                    <label className="block font-semibold text-gray-300 mb-2">Admin Contact Phone</label>
                     <input
                       type="text"
                       value={onboardForm.super_admin_phone}
                       onChange={(e) => setOnboardForm({ ...onboardForm, super_admin_phone: e.target.value })}
                       placeholder="+1 (555) 991-0022"
-                      className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-indigo-500"
+                      className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-indigo-500 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-gray-300 mb-2">Government ID Number (Encrypted)</label>
+                    <input
+                      type="text"
+                      value={onboardForm.super_admin_govt_id}
+                      onChange={(e) => setOnboardForm({ ...onboardForm, super_admin_govt_id: e.target.value })}
+                      placeholder="e.g. DL-CA-9910283"
+                      className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-indigo-500 text-sm"
                     />
                   </div>
                 </div>
-              </div>
+              )}
 
-              <div className="flex justify-end space-x-3 pt-3 border-t border-gray-800">
+              {/* STEP 3: Billing & Subscription */}
+              {wizardStep === 3 && (
+                <div className="space-y-4">
+                  <div className="bg-[#1a1a1a] border border-gray-800 rounded-xl p-4 mb-4">
+                    <p className="text-xs text-gray-400">
+                      Select a subscription tier. An invoice will be generated automatically after onboarding.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-gray-300 mb-2">Subscription Tier *</label>
+                    <div className="grid grid-cols-1 gap-3">
+                      {[
+                        { id: 'Basic', name: 'Basic', price: '$999/year', desc: 'Single Gate Entry Point' },
+                        {
+                          id: 'Premium',
+                          name: 'Premium',
+                          price: '$1,999/year',
+                          desc: 'Multi-Gate + Progressive Web App',
+                        },
+                        {
+                          id: 'Enterprise',
+                          name: 'Enterprise',
+                          price: '$3,499/year',
+                          desc: 'Unlimited Gates + Lockdown + API',
+                        },
+                      ].map((tier) => (
+                        <div
+                          key={tier.id}
+                          onClick={() => setOnboardForm({ ...onboardForm, subscription_tier: tier.id as any })}
+                          className={`p-3 border rounded-xl cursor-pointer transition ${
+                            onboardForm.subscription_tier === tier.id
+                              ? 'border-indigo-500 bg-indigo-950/20'
+                              : 'border-gray-700 hover:border-gray-600'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <div className="font-bold text-white text-sm">{tier.name}</div>
+                              <div className="text-xs text-gray-400">{tier.desc}</div>
+                            </div>
+                            <div className="text-sm font-bold text-indigo-400">{tier.price}</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-gray-300 mb-2">Billing Contact Name *</label>
+                    <input
+                      type="text"
+                      required
+                      value={onboardForm.billing_contact}
+                      onChange={(e) => setOnboardForm({ ...onboardForm, billing_contact: e.target.value })}
+                      placeholder="Finance Manager Name"
+                      className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-indigo-500 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-gray-300 mb-2">Official School Contact Email *</label>
+                    <input
+                      type="email"
+                      required
+                      value={onboardForm.official_email}
+                      onChange={(e) => setOnboardForm({ ...onboardForm, official_email: e.target.value })}
+                      placeholder="billing@oakridge.edu"
+                      className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-indigo-500 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-gray-300 mb-2">Official School Contact Phone</label>
+                    <input
+                      type="text"
+                      value={onboardForm.official_phone}
+                      onChange={(e) => setOnboardForm({ ...onboardForm, official_phone: e.target.value })}
+                      placeholder="+1 (555) 000-0000"
+                      className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-indigo-500 text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 4: Review & Submit */}
+              {wizardStep === 4 && (
+                <div className="space-y-4">
+                  <div className="bg-[#1a1a1a] border border-gray-800 rounded-xl p-4 mb-4">
+                    <p className="text-xs text-gray-400">Review all details before submitting. An invoice will be auto-generated.</p>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <div className="text-xs text-gray-400 mb-1">School Name</div>
+                        <div className="font-semibold text-white text-sm">{onboardForm.name}</div>
+                      </div>
+                      <div>
+                        <div className="text-xs text-gray-400 mb-1">Registration No</div>
+                        <div className="font-semibold text-white text-sm">{onboardForm.registration_no}</div>
+                      </div>
+                      <div>
+                        <div className="text-xs text-gray-400 mb-1">Subscription Tier</div>
+                        <div className="font-semibold text-indigo-400 text-sm">{onboardForm.subscription_tier}</div>
+                      </div>
+                      <div>
+                        <div className="text-xs text-gray-400 mb-1">Tax ID</div>
+                        <div className="font-semibold text-white text-sm">{onboardForm.tax_id || 'N/A'}</div>
+                      </div>
+                      <div className="col-span-2">
+                        <div className="text-xs text-gray-400 mb-1">Campus Address</div>
+                        <div className="font-semibold text-white text-sm">{onboardForm.physical_address}</div>
+                      </div>
+                    </div>
+
+                    <div className="border-t border-gray-800 pt-3 mt-3">
+                      <div className="text-xs font-bold text-indigo-400 mb-2">System Admin Account</div>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <div className="text-xs text-gray-400 mb-1">Full Name</div>
+                          <div className="font-semibold text-white text-sm">{onboardForm.super_admin_name}</div>
+                        </div>
+                        <div>
+                          <div className="text-xs text-gray-400 mb-1">Email</div>
+                          <div className="font-semibold text-white text-sm text-[11px]">{onboardForm.super_admin_email}</div>
+                        </div>
+                        <div className="col-span-2">
+                          <div className="text-xs text-gray-400 mb-1">Phone</div>
+                          <div className="font-semibold text-white text-sm">{onboardForm.super_admin_phone || 'Not provided'}</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="border-t border-gray-800 pt-3 mt-3">
+                      <div className="text-xs font-bold text-gray-300 mb-2">Billing Information</div>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <div className="text-xs text-gray-400 mb-1">Billing Contact</div>
+                          <div className="font-semibold text-white text-sm">{onboardForm.billing_contact}</div>
+                        </div>
+                        <div>
+                          <div className="text-xs text-gray-400 mb-1">Contact Email</div>
+                          <div className="font-semibold text-white text-sm text-[11px]">{onboardForm.official_email}</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-emerald-950/30 border border-emerald-800/50 rounded-xl p-3 mt-4">
+                    <p className="text-xs text-emerald-300">
+                      ✓ School will be created with <strong>Pending</strong> status
+                      <br />✓ System Admin account will be ready for login
+                      <br />✓ Invoice will be generated for {onboardForm.subscription_tier} tier
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Navigation Buttons */}
+              <div className="flex justify-between pt-4 border-t border-gray-800 mt-6">
                 <button
                   type="button"
-                  onClick={() => setShowOnboardModal(false)}
+                  onClick={() => {
+                    if (wizardStep > 1) {
+                      setWizardStep((wizardStep - 1) as any);
+                    } else {
+                      setShowOnboardModal(false);
+                      setWizardStep(1);
+                    }
+                  }}
                   className="px-4 py-2 bg-[#1a1a1a] hover:bg-[#222222] border border-gray-700 text-gray-300 rounded-xl text-xs font-semibold cursor-pointer"
                 >
-                  Cancel
+                  {wizardStep === 1 ? 'Cancel' : 'Back'}
                 </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-indigo-600/20 cursor-pointer"
-                >
-                  Provision & Generate Invoice
-                </button>
+
+                {wizardStep < 4 ? (
+                  <button
+                    type="button"
+                    onClick={() => setWizardStep((wizardStep + 1) as any)}
+                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-indigo-600/20 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-emerald-600/20 cursor-pointer"
+                  >
+                    Complete Onboarding
+                  </button>
+                )}
               </div>
             </form>
           </div>

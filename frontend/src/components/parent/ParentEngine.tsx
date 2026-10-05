@@ -18,6 +18,8 @@ import {
   HeartHandshake,
 } from 'lucide-react';
 
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5225';
+
 export const ParentEngine: React.FC = () => {
   const { user, token } = useAuth();
 
@@ -58,8 +60,8 @@ export const ParentEngine: React.FC = () => {
     setLoading(true);
     try {
       const [stRes, attRes] = await Promise.all([
-        fetch('/api/v1/users/students/list', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('/api/v1/attendance/history', { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${API_BASE_URL}/api/v1/users/students/list`, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${API_BASE_URL}/api/v1/attendance/history`, { headers: { Authorization: `Bearer ${token}` } }),
       ]);
 
       if (stRes.ok) {
@@ -102,7 +104,7 @@ export const ParentEngine: React.FC = () => {
   const handleScheduleVisit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch('/api/v1/visitors/schedule', {
+      const res = await fetch(`${API_BASE_URL}/api/v1/visitors/schedule`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({

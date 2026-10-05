@@ -19,6 +19,8 @@ import {
   Users,
 } from 'lucide-react';
 
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5225';
+
 export const ReceptionistEngine: React.FC = () => {
   const { user, token } = useAuth();
   const { socket } = useSocket();
@@ -53,8 +55,8 @@ export const ReceptionistEngine: React.FC = () => {
     setLoading(true);
     try {
       const [vRes, sRes] = await Promise.all([
-        fetch('/api/v1/visitors', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('/api/v1/users', { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${API_BASE_URL}/api/v1/visitors`, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${API_BASE_URL}/api/v1/users`, { headers: { Authorization: `Bearer ${token}` } }),
       ]);
 
       if (vRes.ok) {
@@ -98,7 +100,7 @@ export const ReceptionistEngine: React.FC = () => {
   const handleWalkinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch('/api/v1/visitors/walk-in', {
+      const res = await fetch(`${API_BASE_URL}/api/v1/visitors/walk-in`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify(walkinForm),
