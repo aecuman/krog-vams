@@ -1,11 +1,33 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+
+# Build outputs
+dist/
+frontend/dist/
 backend/bin/
 backend/obj/
-frontend/node_modules/
-frontend/dist/
+
+# Development artifacts
+.vite/
+.vscode/
 .DS_Store
 
-# Lock files
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Lock files (except bun.lock for frontend)
 package-lock.json
 yarn.lock
 pnpm-lock.yaml
 *.lock.json
+
+# IDE & OS
+*.swp
+*.swo
+*~
+.idea/
+*.iml
+.vscode/

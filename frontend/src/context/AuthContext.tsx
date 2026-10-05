@@ -1,176 +1,169 @@
-import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from 'react'
+import React, { createContext, useContext, useState, useEffect } from 'react';
+import { User, MFAMethod } from '../types';
+import { apiFetch } from '../lib/api';
 
-export type UserRole = 'SystemAdmin' | 'SchoolAdmin' | 'Guard' | 'Teacher'
-
-export interface User {
-  id: string
-  name: string
-  email: string
-  phone?: string
-  role: UserRole
-  schoolId?: string
-  twoFactorEnabled: boolean
+interface AuthUser {
+  id: string;
+  institution_id: string | null;
+  institution_name: string | null;
+  institution_tier: string | null;
+  role: string;
+  sub_role: string | null;
+  full_name: string;
+  email: string;
+  phone_number: string;
+  govt_id_masked: string;
+  profile_photo_url: string;
+  mfa_enabled: boolean;
+  mfa_method: MFAMethod;
+  status: string;
+  employee_id?: string;
 }
 
-export interface AuthContextType {
-  user: User | null
-  isLoading: boolean
-  isAuthenticated: boolean
-  schoolId?: string
-  login: (email: string, password: string) => Promise<{ requiresMfa: boolean; sessionId: string }>
-  verifyMfa: (code: string, sessionId: string) => Promise<void>
-  logout: () => Promise<void>
-  error: string | null
-  clearError: () => void
+interface AuthContextType {
+  user: AuthUser | null;
+  loading: boolean;
+  token: string | null;
+  loginStep1: (email: string, password: string) => Promise<any>;
+  verifyMFA: (challengeId: string, otpCode: string) => Promise<boolean>;
+  resendOTP: (challengeId: string) => Promise<string | null>;
+  logout: () => Promise<void>;
+  refreshUser: () => Promise<void>;
+  requestPasswordReset: (email: string) => Promise<any>;
+  confirmPasswordReset: (challengeId: string, otp: string, newPass: string) => Promise<any>;
 }
 
-const AuthContext = createContext<AuthContextType | undefined>(undefined)
+const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [user, setUser] = useState<User | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem('vams_token'));
+  const [loading, setLoading] = useState(true);
 
-  const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5062/api'
-
-  // Check if user is already logged in (from localStorage/token)
-  useEffect(() => {
-    const checkAuth = async () => {
-      try {
-        const token = localStorage.getItem('authToken')
-        if (token) {
-          const userData = localStorage.getItem('userData')
-          if (userData) {
-            setUser(JSON.parse(userData))
-          }
-        }
-      } catch (err) {
-        console.error('Auth check failed:', err)
-      } finally {
-        setIsLoading(false)
-      }
-    }
-
-    checkAuth()
-  }, [])
-
-  const login = useCallback(
-    async (email: string, password: string): Promise<{ requiresMfa: boolean; sessionId: string }> => {
-      setError(null)
-      try {
-        const response = await fetch(`${API_BASE}/auth/login`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password }),
-        })
-
-        if (!response.ok) {
-          throw new Error('Login failed')
-        }
-
-        const data = await response.json()
-        
-        if (!data.requiresMfa) {
-          // Direct login without MFA
-          localStorage.setItem('authToken', data.accessToken)
-          const userData: User = {
-            id: data.userId,
-            email,
-            name: email.split('@')[0], // Fallback: use email prefix
-            role: data.role as UserRole, // Use role from backend
-            phone: '',
-            twoFactorEnabled: false,
-          }
-          localStorage.setItem('userData', JSON.stringify(userData))
-          setUser(userData)
-          return { requiresMfa: false, sessionId: '' }
-        }
-
-        // Store email for MFA verification
-        sessionStorage.setItem('loginEmail', email)
-        return { requiresMfa: true, sessionId: data.sessionId }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Login failed'
-        setError(message)
-        throw err
-      }
-    },
-    [API_BASE]
-  )
-
-  const verifyMfa = useCallback(
-    async (code: string, sessionId: string) => {
-      setError(null)
-      try {
-        const response = await fetch(`${API_BASE}/auth/verify-mfa`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code, sessionId }),
-        })
-
-        if (!response.ok) {
-          throw new Error('MFA verification failed')
-        }
-
-        const data = await response.json()
-        localStorage.setItem('authToken', data.accessToken)
-        
-        // Get email from session
-        const email = sessionStorage.getItem('loginEmail') || ''
-        const userData: User = {
-          id: data.userId,
-          email,
-          name: email.split('@')[0], // Fallback: use email prefix
-          role: data.role as UserRole, // Use role from backend
-          phone: '',
-          twoFactorEnabled: true,
-        }
-        localStorage.setItem('userData', JSON.stringify(userData))
-        setUser(userData)
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'MFA verification failed'
-        setError(message)
-        throw err
-      }
-    },
-    [API_BASE]
-  )
-
-  const logout = useCallback(async () => {
+  const refreshUser = async () => {
     try {
-      // Logout is a no-op in demo mode
+      const res = await apiFetch('/api/v1/auth/me', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.ok && res.data?.user) {
+        setUser(res.data.user);
+      } else {
+        setUser(null);
+        setToken(null);
+        localStorage.removeItem('vams_token');
+      }
+    } catch (err) {
+      console.error('Error fetching current user:', err);
+      setUser(null);
     } finally {
-      localStorage.removeItem('authToken')
-      localStorage.removeItem('userData')
-      sessionStorage.removeItem('loginEmail')
-      setUser(null)
-      setError(null)
+      setLoading(false);
     }
-  }, [])
+  };
 
-  const clearError = useCallback(() => {
-    setError(null)
-  }, [])
+  useEffect(() => {
+    refreshUser();
+  }, [token]);
 
-  const value: AuthContextType = {
-    user,
-    isLoading,
-    isAuthenticated: !!user,
-    schoolId: user?.schoolId,
-    login,
-    verifyMfa,
-    logout,
-    error,
-    clearError,
-  }
+  const loginStep1 = async (email: string, password: string) => {
+    const res = await apiFetch('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, deviceFingerprint: navigator.userAgent }),
+    });
+    if (!res.ok) {
+      throw new Error(res.data?.error || 'Invalid credentials');
+    }
+    return res.data;
+  };
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+  const verifyMFA = async (challengeId: string, otpCode: string) => {
+    const res = await apiFetch('/api/v1/auth/mfa/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challenge_id: challengeId,
+        otp_code: otpCode,
+        deviceFingerprint: navigator.userAgent,
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(res.data?.error || 'MFA verification failed');
+    }
+
+    if (res.data.token) {
+      setToken(res.data.token);
+      localStorage.setItem('vams_token', res.data.token);
+      setUser(res.data.user);
+      return true;
+    }
+    return false;
+  };
+
+  const resendOTP = async (challengeId: string) => {
+    const res = await apiFetch('/api/v1/auth/mfa/resend', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challenge_id: challengeId }),
+    });
+    if (!res.ok) {
+      throw new Error(res.data?.error || 'Failed to resend code');
+    }
+    return res.data.simulated_otp || null;
+  };
+
+  const logout = async () => {
+    try {
+      await apiFetch('/api/v1/auth/logout', { method: 'POST' });
+    } catch (err) {
+      console.error(err);
+    }
+    setUser(null);
+    setToken(null);
+    localStorage.removeItem('vams_token');
+  };
+
+  const requestPasswordReset = async (email: string) => {
+    const res = await apiFetch('/api/v1/auth/password/reset-request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    if (!res.ok) throw new Error(res.data?.error || 'Reset request failed');
+    return res.data;
+  };
+
+  const confirmPasswordReset = async (challengeId: string, otp: string, newPass: string) => {
+    const res = await apiFetch('/api/v1/auth/password/reset-confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challenge_id: challengeId, otp_code: otp, new_password: newPass }),
+    });
+    if (!res.ok) throw new Error(res.data?.error || 'Reset confirm failed');
+    return res.data;
+  };
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        token,
+        loginStep1,
+        verifyMFA,
+        resendOTP,
+        logout,
+        refreshUser,
+        requestPasswordReset,
+        confirmPasswordReset,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
 }
 
-export const useAuth = () => {
-  const context = useContext(AuthContext)
-  if (context === undefined) {
-    throw new Error('useAuth must be used within AuthProvider')
-  }
-  return context
+export function useAuth() {
+  const context = useContext(AuthContext);
+  if (!context) throw new Error('useAuth must be used within an AuthProvider');
+  return context;
 }
